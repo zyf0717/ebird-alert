@@ -53,6 +53,7 @@ def consolidate_alerts(alerts: List[Dict]) -> List[Dict]:
                 "howMany": alert.get("howMany"),
                 "subId": alert.get("subId"),
                 "locName": alert["locName"],
+                "hasRichMedia": alert.get("hasRichMedia"),
             }
             observations.append(obs_info)
 
@@ -76,17 +77,17 @@ def format_consolidated_message(alerts: List[Dict]) -> str:
     if not alerts:
         return ""
 
-    message = f"*New eBird Alerts* ({len(alerts)} species)\n\n"
+    message = f"🔔 *New eBird Alerts* ({len(alerts)} species)\n\n"
 
     for alert in alerts:
-        message += f"*{alert['comName']}*\n"
+        message += f"🐦 *{alert['comName']}*\n"
 
         # Show locations
         locations = alert.get("locations", [alert["locName"]])
         if len(locations) == 1:
-            message += f"Location: {locations[0]}\n"
+            message += f"📍 Location: {locations[0]}\n"
         else:
-            message += f"Locations: {', '.join(locations)}\n"
+            message += f"📍 Locations: {', '.join(locations)}\n"
 
         # Show observation details
         observations = alert.get("observations", [])
@@ -95,10 +96,14 @@ def format_consolidated_message(alerts: List[Dict]) -> str:
             obs = observations[0]
             obs_line = ""
             if obs.get("subId"):
-                obs_line += f"\\[[link](https://ebird.org/checklist/{obs['subId']})] "
+                obs_line += (
+                    f"🔗 \\[[link](https://ebird.org/checklist/{obs['subId']})] "
+                )
             obs_line += f"{obs['obsDt']}"
             if obs.get("howMany"):
                 obs_line += f" ({obs['howMany']})"
+            if obs.get("hasRichMedia"):
+                obs_line += " 📷"
             message += obs_line + "\n"
         else:
             message += f"{len(observations)} observations\n"
@@ -106,11 +111,13 @@ def format_consolidated_message(alerts: List[Dict]) -> str:
                 obs_line = ""
                 if obs.get("subId"):
                     obs_line += (
-                        f"\\[[link](https://ebird.org/checklist/{obs['subId']})] "
+                        f"🔗 \\[[link](https://ebird.org/checklist/{obs['subId']})] "
                     )
                 obs_line += f"{obs['obsDt']}"
                 if obs.get("howMany"):
                     obs_line += f" ({obs['howMany']})"
+                if obs.get("hasRichMedia"):
+                    obs_line += " 📷"
                 message += obs_line + "\n"
 
         message += "\n"
@@ -142,7 +149,7 @@ def send_alerts(alerts: List[Dict]) -> bool:
     # Consolidate alerts by species and location
     consolidated_alerts = consolidate_alerts(alerts)
     logger.info(
-        f"Consolidated {len(alerts)} alerts into {len(consolidated_alerts)} unique species/location combinations"
+        f"Consolidated {len(alerts)} alerts into {len(consolidated_alerts)} unique species combinations"
     )
 
     # Format into a single message

@@ -52,6 +52,7 @@ def store_alerts(sightings, db_path="data/ebird_alerts.db"):
                 obsValid INTEGER,
                 obsReviewed INTEGER,
                 locationPrivate INTEGER,
+                hasRichMedia INTEGER,
                 lastUpdated TEXT,
                 PRIMARY KEY (subId, speciesCode)
             )
@@ -66,8 +67,8 @@ def store_alerts(sightings, db_path="data/ebird_alerts.db"):
                 """
                 INSERT OR IGNORE INTO alerts
                 (subId, speciesCode, comName, sciName, locId, locName, obsDt,
-                 howMany, lat, lng, obsValid, obsReviewed, locationPrivate, lastUpdated)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 howMany, lat, lng, obsValid, obsReviewed, locationPrivate, hasRichMedia, lastUpdated)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     sighting.get("subId"),
@@ -83,6 +84,7 @@ def store_alerts(sightings, db_path="data/ebird_alerts.db"):
                     sighting.get("obsValid"),
                     sighting.get("obsReviewed"),
                     sighting.get("locationPrivate"),
+                    1 if sighting.get("hasRichMedia") else 0,
                     datetime.now().astimezone().replace(microsecond=0).isoformat(),
                 ),
             )

@@ -57,7 +57,7 @@ def delete_random_alerts(db_path="data/ebird_alerts.db", count=5):
 
 
 if __name__ == "__main__":
-    count = 10
+    count = 2
     if len(sys.argv) > 1:
         try:
             count = int(sys.argv[1])
