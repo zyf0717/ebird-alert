@@ -7,7 +7,7 @@ import sqlite3
 import sys
 
 
-def delete_random_alerts(db_path="data/ebird_alerts.db", count=2):
+def delete_random_alerts(db_path="data/ebird_alerts.db", count=5):
     """Delete latest alerts from the database."""
     try:
         conn = sqlite3.connect(db_path)
@@ -57,7 +57,7 @@ def delete_random_alerts(db_path="data/ebird_alerts.db", count=2):
 
 
 if __name__ == "__main__":
-    count = 2
+    count = 10
     if len(sys.argv) > 1:
         try:
             count = int(sys.argv[1])
