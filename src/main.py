@@ -12,8 +12,7 @@ import sys
 from dotenv import load_dotenv
 
 from .fetch_alerts import fetch_notable_sightings, store_alerts
-
-# from .telegram_notifier import send_alerts
+from .telegram_notifier import send_alerts
 
 # Configure logging
 logging.basicConfig(
@@ -51,17 +50,17 @@ def main():
         logger.error("Failed to store alerts in database")
         sys.exit(1)
 
-    # # Step 3: Send new alerts to Telegram
-    # if new_alerts:
-    #     logger.info(f"Found {len(new_alerts)} new alerts")
-    #     success = send_alerts(new_alerts)
-    #     if success:
-    #         logger.info("Successfully sent alerts to Telegram")
-    #     else:
-    #         logger.error("Failed to send alerts to Telegram")
-    #         sys.exit(1)
-    # else:
-    #     logger.info("No new alerts to send")
+    # Step 3: Send new alerts to Telegram
+    if new_alerts:
+        logger.info(f"Found {len(new_alerts)} new alerts")
+        success = send_alerts(new_alerts)
+        if success:
+            logger.info("Successfully sent alerts to Telegram")
+        else:
+            logger.error("Failed to send alerts to Telegram")
+            sys.exit(1)
+    else:
+        logger.info("No new alerts to send")
 
 
 if __name__ == "__main__":
