@@ -7,8 +7,10 @@ Sends eBird alert messages to a Telegram chat.
 import logging
 import os
 from collections import defaultdict
+from pathlib import Path
 from typing import Dict, List
 
+import pandas as pd
 import requests
 from dotenv import load_dotenv
 
@@ -18,15 +20,43 @@ load_dotenv()
 logger = logging.getLogger(__name__)
 
 
+# Load species rarity data
+def load_rarity_data() -> Dict[str, float]:
+    """
+    Load species rarity data from CSV.
+
+    Returns:
+        Dictionary mapping species name to frequency (lower = rarer)
+    """
+    rarity_file = Path(__file__).parent.parent / "data" / "species_rarity.csv"
+
+    if not rarity_file.exists():
+        logger.warning("Rarity data file not found at %s", rarity_file)
+        return {}
+
+    try:
+        df = pd.read_csv(rarity_file)
+        rarity_dict = dict(zip(df["species"], df["frequency"]))
+        logger.info("Loaded rarity data for %d species", len(rarity_dict))
+        return rarity_dict
+    except Exception as e:
+        logger.error("Failed to load rarity data: %s", e)
+        return {}
+
+
+# Load rarity data once at module import
+SPECIES_RARITY = load_rarity_data()
+
+
 def consolidate_alerts(alerts: List[Dict]) -> List[Dict]:
     """
-    Consolidate alerts by species only.
+    Consolidate alerts by species only and sort by rarity.
 
     Args:
         alerts: List of alert dictionaries
 
     Returns:
-        List of consolidated alerts (one per species)
+        List of consolidated alerts (one per species), sorted by rarity (rarest first)
     """
     # Group by species
     grouped = defaultdict(list)
@@ -60,6 +90,19 @@ def consolidate_alerts(alerts: List[Dict]) -> List[Dict]:
         base_alert["locations"] = locations
         base_alert["observations"] = observations
         consolidated.append(base_alert)
+
+    # Sort by rarity (lower frequency = rarer = appears first)
+    # Species not in rarity data get 0 (appear first - likely vagrants/rarities)
+    unknown_species = [
+        a["comName"] for a in consolidated if a["comName"] not in SPECIES_RARITY
+    ]
+    if unknown_species:
+        logger.info(
+            "Species not in rarity data (will appear first): %s",
+            ", ".join(unknown_species),
+        )
+
+    consolidated.sort(key=lambda x: SPECIES_RARITY.get(x["comName"], 0))
 
     return consolidated
 
@@ -129,10 +172,12 @@ def send_alerts(alerts: List[Dict]) -> bool:
         logger.info("No alerts to send")
         return True
 
-    # Consolidate alerts by species
+    # Consolidate alerts by species and sort by rarity
     consolidated_alerts = consolidate_alerts(alerts)
     logger.info(
-        f"Consolidated {len(alerts)} alerts into {len(consolidated_alerts)} unique species combinations"
+        "Consolidated %d alerts into %d unique species (sorted by rarity)",
+        len(alerts),
+        len(consolidated_alerts),
     )
 
     # Format into a single message
@@ -148,18 +193,18 @@ def send_alerts(alerts: List[Dict]) -> bool:
 
     try:
         logger.info(
-            f"Sending consolidated alert with {len(consolidated_alerts)} species"
+            "Sending consolidated alert with %d species", len(consolidated_alerts)
         )
         response = requests.post(url, json=payload, timeout=10)
         response.raise_for_status()
         logger.info("Successfully sent consolidated alert to Telegram")
         return True
     except requests.exceptions.RequestException as e:
-        logger.error(f"Failed to send alert: {e}")
+        logger.error("Failed to send alert: %s", e)
         if hasattr(e, "response") and e.response is not None:
             try:
                 error_data = e.response.json()
-                logger.error(f"Error details: {error_data.get('description')}")
-            except:
+                logger.error("Error details: %s", error_data.get("description"))
+            except Exception:
                 pass
         return False

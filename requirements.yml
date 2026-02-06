@@ -6,4 +6,5 @@ dependencies:
   - python=3.12
   - python-dotenv
   - requests
+  - pandas
   - ipykernel
