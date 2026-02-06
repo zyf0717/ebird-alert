@@ -18,7 +18,7 @@ def fetch_notable_sightings(api_key, region="SG", max_results=100):
     """Fetch notable bird sightings from eBird API."""
     url = f"https://api.ebird.org/v2/data/obs/{region}/recent/notable"
     headers = {"X-eBirdApiToken": api_key}
-    params = {"maxResults": max_results}
+    params = {"maxResults": max_results, "detail": "full"}
 
     try:
         response = requests.get(url, headers=headers, params=params, timeout=10)
@@ -52,6 +52,19 @@ def store_alerts(sightings, db_path="data/ebird_alerts.db"):
                 obsValid INTEGER,
                 obsReviewed INTEGER,
                 locationPrivate INTEGER,
+                subnational2Code TEXT,
+                subnational2Name TEXT,
+                subnational1Code TEXT,
+                subnational1Name TEXT,
+                countryCode TEXT,
+                countryName TEXT,
+                userDisplayName TEXT,
+                obsId TEXT,
+                checklistId TEXT,
+                presenceNoted INTEGER,
+                hasComments INTEGER,
+                firstName TEXT,
+                lastName TEXT,
                 hasRichMedia INTEGER,
                 lastUpdated TEXT,
                 PRIMARY KEY (subId, speciesCode)
@@ -67,8 +80,11 @@ def store_alerts(sightings, db_path="data/ebird_alerts.db"):
                 """
                 INSERT OR IGNORE INTO alerts
                 (subId, speciesCode, comName, sciName, locId, locName, obsDt,
-                 howMany, lat, lng, obsValid, obsReviewed, locationPrivate, hasRichMedia, lastUpdated)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 howMany, lat, lng, obsValid, obsReviewed, locationPrivate,
+                 subnational2Code, subnational2Name, subnational1Code, subnational1Name,
+                 countryCode, countryName, userDisplayName, obsId, checklistId,
+                 presenceNoted, hasComments, firstName, lastName, hasRichMedia, lastUpdated)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     sighting.get("subId"),
@@ -84,7 +100,20 @@ def store_alerts(sightings, db_path="data/ebird_alerts.db"):
                     sighting.get("obsValid"),
                     sighting.get("obsReviewed"),
                     sighting.get("locationPrivate"),
-                    1 if sighting.get("hasRichMedia") else 0,
+                    sighting.get("subnational2Code"),
+                    sighting.get("subnational2Name"),
+                    sighting.get("subnational1Code"),
+                    sighting.get("subnational1Name"),
+                    sighting.get("countryCode"),
+                    sighting.get("countryName"),
+                    sighting.get("userDisplayName"),
+                    sighting.get("obsId"),
+                    sighting.get("checklistId"),
+                    sighting.get("presenceNoted"),
+                    sighting.get("hasComments"),
+                    sighting.get("firstName"),
+                    sighting.get("lastName"),
+                    sighting.get("hasRichMedia"),
                     datetime.now().astimezone().replace(microsecond=0).isoformat(),
                 ),
             )
@@ -97,7 +126,7 @@ def store_alerts(sightings, db_path="data/ebird_alerts.db"):
 
         for alert in new_alerts:
             logger.info(
-                f"New alert: {alert['comName']} | {alert['locName']} | {alert['obsDt']}"
+                f"New alert: {alert['comName']} | {alert['locName']} | {alert['userDisplayName']} | {alert['obsDt']}"
             )
 
         return new_alerts

@@ -37,7 +37,7 @@ def consolidate_alerts(alerts: List[Dict]) -> List[Dict]:
 
     # Create consolidated alerts
     consolidated = []
-    for comName, group in grouped.items():
+    for _, group in grouped.items():
         # Use the first alert as the base
         base_alert = group[0].copy()
 
@@ -45,15 +45,15 @@ def consolidate_alerts(alerts: List[Dict]) -> List[Dict]:
         locations = []
         observations = []
         for alert in group:
-            if alert["locName"] not in locations:
-                locations.append(alert["locName"])
+            if alert.get("locName") not in locations:
+                locations.append(alert.get("locName"))
 
             obs_info = {
-                "obsDt": alert["obsDt"],
+                "obsDt": alert.get("obsDt"),
                 "howMany": alert.get("howMany"),
                 "subId": alert.get("subId"),
-                "locName": alert["locName"],
                 "hasRichMedia": alert.get("hasRichMedia"),
+                "userDisplayName": alert.get("userDisplayName", "Anonymous"),
             }
             observations.append(obs_info)
 
@@ -77,48 +77,31 @@ def format_consolidated_message(alerts: List[Dict]) -> str:
     if not alerts:
         return ""
 
-    message = f"🔔 *New eBird Alerts* ({len(alerts)} species)\n\n"
+    message = ""
 
     for alert in alerts:
         message += f"🐦 *{alert['comName']}*\n"
 
         # Show locations
-        locations = alert.get("locations", [alert["locName"]])
+        locations = alert["locations"]
         if len(locations) == 1:
-            message += f"📍 Location: {locations[0]}\n"
+            message += f"📍 {locations[0]}\n"
         else:
             message += f"📍 Locations: {', '.join(locations)}\n"
 
         # Show observation details
         observations = alert.get("observations", [])
 
-        if len(observations) == 1:
-            obs = observations[0]
+        for obs in observations:
             obs_line = ""
             if obs.get("subId"):
-                obs_line += (
-                    f"🔗 \\[[link](https://ebird.org/checklist/{obs['subId']})] "
-                )
-            obs_line += f"{obs['obsDt']}"
+                obs_line += f"🔗 \\[[{obs.get('userDisplayName')}](https://ebird.org/checklist/{obs['subId']})] "
+            obs_line += f"{obs.get('obsDt')}"
             if obs.get("howMany"):
-                obs_line += f" ({obs['howMany']})"
+                obs_line += f" ({obs.get('howMany')})"
             if obs.get("hasRichMedia"):
                 obs_line += " 📷"
             message += obs_line + "\n"
-        else:
-            message += f"{len(observations)} observations\n"
-            for obs in observations:
-                obs_line = ""
-                if obs.get("subId"):
-                    obs_line += (
-                        f"🔗 \\[[link](https://ebird.org/checklist/{obs['subId']})] "
-                    )
-                obs_line += f"{obs['obsDt']}"
-                if obs.get("howMany"):
-                    obs_line += f" ({obs['howMany']})"
-                if obs.get("hasRichMedia"):
-                    obs_line += " 📷"
-                message += obs_line + "\n"
 
         message += "\n"
 
@@ -146,7 +129,7 @@ def send_alerts(alerts: List[Dict]) -> bool:
         logger.info("No alerts to send")
         return True
 
-    # Consolidate alerts by species and location
+    # Consolidate alerts by species
     consolidated_alerts = consolidate_alerts(alerts)
     logger.info(
         f"Consolidated {len(alerts)} alerts into {len(consolidated_alerts)} unique species combinations"
