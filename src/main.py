@@ -38,7 +38,7 @@ def main():
 
     # Step 1: Fetch notable sightings from eBird API
     logger.info("Fetching notable sightings from eBird API")
-    sightings = fetch_notable_sightings(api_key)
+    sightings = fetch_notable_sightings(api_key, max_results=1000)
     if sightings is None:
         logger.error("Failed to fetch sightings")
         sys.exit(1)
