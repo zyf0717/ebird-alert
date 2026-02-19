@@ -4,15 +4,19 @@ Telegram Notification Module
 Sends eBird alert messages to a Telegram chat.
 """
 
+import asyncio
 import logging
 import os
 from collections import defaultdict
+from datetime import datetime
 from pathlib import Path
 from typing import Dict, List
 
 import pandas as pd
 import requests
 from dotenv import load_dotenv
+
+from .fetch_duration import fetch_durations_async, parse_iso_duration
 
 # Load environment variables
 load_dotenv()
@@ -107,12 +111,15 @@ def consolidate_alerts(alerts: List[Dict]) -> List[Dict]:
     return consolidated
 
 
-def format_consolidated_message(alerts: List[Dict]) -> str:
+def format_consolidated_message(
+    alerts: List[Dict], durations: Dict[str, str | None] | None = None
+) -> str:
     """
     Format all alerts into a single consolidated message.
 
     Args:
         alerts: List of consolidated alert dictionaries
+        durations: Pre-fetched mapping of subId -> ISO duration string (or None)
 
     Returns:
         Formatted message string
@@ -137,9 +144,28 @@ def format_consolidated_message(alerts: List[Dict]) -> str:
 
         for obs in observations:
             obs_line = ""
-            if obs.get("subId"):
-                obs_line += f"🔗 \\[[{obs.get('userDisplayName')}](https://ebird.org/checklist/{obs['subId']})] "
-            obs_line += f"{obs.get('obsDt')}"
+            sub_id = obs.get("subId")
+            if sub_id:
+                obs_line += f"🔗 \\[[{obs.get('userDisplayName')}](https://ebird.org/checklist/{sub_id})] "
+
+            obs_dt_str = obs.get("obsDt", "")
+            try:
+                start_dt = datetime.strptime(obs_dt_str, "%Y-%m-%d %H:%M")
+                start_fmt = start_dt.strftime("%d/%m %H:%M")
+            except (ValueError, TypeError):
+                obs_line += obs_dt_str
+                start_dt = None
+                start_fmt = None
+
+            if start_dt is not None:
+                iso_dur = (durations or {}).get(sub_id) if sub_id else None
+                td = parse_iso_duration(iso_dur) if iso_dur else None
+                if td is not None:
+                    end_fmt = (start_dt + td).strftime("%H:%M")
+                    obs_line += f"{start_fmt} to {end_fmt}"
+                else:
+                    obs_line += start_fmt
+
             if obs.get("howMany"):
                 obs_line += f" ({obs.get('howMany')})"
             if obs.get("hasRichMedia"):
@@ -180,8 +206,24 @@ def send_alerts(alerts: List[Dict]) -> bool:
         len(consolidated_alerts),
     )
 
+    # Collect all unique checklist IDs, then fetch durations concurrently
+    sub_ids = list(
+        {
+            obs["subId"]
+            for alert in consolidated_alerts
+            for obs in alert.get("observations", [])
+            if obs.get("subId")
+        }
+    )
+    durations: Dict[str, str | None] = {}
+    if sub_ids:
+        try:
+            durations = asyncio.run(fetch_durations_async(sub_ids))
+        except Exception as e:
+            logger.warning("Failed to fetch checklist durations: %s", e)
+
     # Format into a single message
-    message = format_consolidated_message(consolidated_alerts)
+    message = format_consolidated_message(consolidated_alerts, durations)
 
     url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
     payload = {
