@@ -151,7 +151,7 @@ def format_consolidated_message(
             obs_dt_str = obs.get("obsDt", "")
             try:
                 start_dt = datetime.strptime(obs_dt_str, "%Y-%m-%d %H:%M")
-                start_fmt = start_dt.strftime("%d/%m %H:%M")
+                start_fmt = start_dt.strftime("%b %-d | %H:%M")
             except (ValueError, TypeError):
                 obs_line += obs_dt_str
                 start_dt = None
@@ -162,12 +162,12 @@ def format_consolidated_message(
                 td = parse_iso_duration(iso_dur) if iso_dur else None
                 if td is not None:
                     end_fmt = (start_dt + td).strftime("%H:%M")
-                    obs_line += f"{start_fmt} to {end_fmt}"
+                    obs_line += f"{start_fmt}\u2013{end_fmt}"
                 else:
                     obs_line += start_fmt
 
             if obs.get("howMany"):
-                obs_line += f" ({obs.get('howMany')})"
+                obs_line += f" | ({obs.get('howMany')})"
             if obs.get("hasRichMedia"):
                 obs_line += " 📷"
             message += obs_line + "\n"

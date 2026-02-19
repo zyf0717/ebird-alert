@@ -144,32 +144,32 @@ class TestFormatConsolidatedMessage:
         msg = format_consolidated_message(
             self._make_consolidated(dt="2026-02-19 07:02")
         )
-        assert "19/02 07:02" in msg
+        assert "Feb 19 | 07:02" in msg
 
     def test_end_time_shown_with_duration(self):
         consolidated = self._make_consolidated(sub_id="S1", dt="2026-02-19 07:02")
         durations = {"S1": "PT27M"}
         msg = format_consolidated_message(consolidated, durations)
-        assert "07:02 to 07:29" in msg
+        assert "07:02–07:29" in msg
 
     def test_end_time_crosses_hour(self):
         consolidated = self._make_consolidated(sub_id="S1", dt="2026-02-19 07:45")
         durations = {"S1": "PT30M"}
         msg = format_consolidated_message(consolidated, durations)
-        assert "07:45 to 08:15" in msg
+        assert "07:45–08:15" in msg
 
     def test_no_duration_shows_start_only(self):
         consolidated = self._make_consolidated(sub_id="S1", dt="2026-02-19 07:02")
         msg = format_consolidated_message(consolidated, durations=None)
-        assert "19/02 07:02" in msg
-        assert " to " not in msg
+        assert "Feb 19 | 07:02" in msg
+        assert "–" not in msg
 
     def test_missing_sub_id_duration_skipped(self):
         consolidated = self._make_consolidated(sub_id="S1", dt="2026-02-19 07:02")
         # Duration dict doesn't contain S1
         msg = format_consolidated_message(consolidated, durations={"S99": "PT10M"})
-        assert "19/02 07:02" in msg
-        assert " to " not in msg
+        assert "Feb 19 | 07:02" in msg
+        assert "–" not in msg
 
     def test_malformed_datetime_falls_back_to_raw(self):
         alerts = [_OBS("S1", "Botanic Gardens", dt="bad-datetime")]
@@ -178,7 +178,7 @@ class TestFormatConsolidatedMessage:
 
     def test_count_shown(self):
         msg = format_consolidated_message(self._make_consolidated(count=5))
-        assert "(5)" in msg
+        assert "| (5)" in msg
 
     def test_no_count_when_none(self):
         msg = format_consolidated_message(self._make_consolidated(count=None))
