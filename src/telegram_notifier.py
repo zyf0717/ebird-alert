@@ -130,7 +130,19 @@ def format_consolidated_message(
     message = ""
 
     for alert in alerts:
-        message += f"🐦 *{alert['comName']}*\n"
+        # Aggregate counts across all observations for this species
+        counts = [
+            obs["howMany"]
+            for obs in alert.get("observations", [])
+            if obs.get("howMany") is not None
+        ]
+        if counts and max(counts) > 1:
+            lo, hi = min(counts), max(counts)
+            count_str = f" ({lo}\u2013{hi})" if lo != hi else f" ({lo})"
+        else:
+            count_str = ""
+
+        message += f"🐦 *{alert['comName']}*{count_str}\n"
 
         # Show locations
         locations = alert["locations"]
@@ -143,10 +155,8 @@ def format_consolidated_message(
         observations = alert.get("observations", [])
 
         for obs in observations:
-            obs_line = ""
+            obs_line = "📅 "
             sub_id = obs.get("subId")
-            if sub_id:
-                obs_line += f"🔗 \\[[{obs.get('userDisplayName')}](https://ebird.org/checklist/{sub_id})] "
 
             obs_dt_str = obs.get("obsDt", "")
             try:
@@ -166,10 +176,11 @@ def format_consolidated_message(
                 else:
                     obs_line += start_fmt
 
-            if obs.get("howMany"):
-                obs_line += f" | ({obs.get('howMany')})"
+            if sub_id:
+                obs_line += f" | [{obs.get('userDisplayName')}](https://ebird.org/checklist/{sub_id})"
+
             if obs.get("hasRichMedia"):
-                obs_line += " 📷"
+                obs_line += " | \U0001f4f7"
             message += obs_line + "\n"
 
         message += "\n"

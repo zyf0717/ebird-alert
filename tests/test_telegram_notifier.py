@@ -178,11 +178,32 @@ class TestFormatConsolidatedMessage:
 
     def test_count_shown(self):
         msg = format_consolidated_message(self._make_consolidated(count=5))
-        assert "| (5)" in msg
+        assert "*Straw-headed Bulbul* (5)" in msg
+
+    def test_count_one_not_shown(self):
+        msg = format_consolidated_message(self._make_consolidated(count=1))
+        assert "(1)" not in msg
 
     def test_no_count_when_none(self):
         msg = format_consolidated_message(self._make_consolidated(count=None))
         assert "(None)" not in msg
+        assert "Straw-headed Bulbul*\n" in msg
+
+    def test_count_range_across_observations(self):
+        alerts = [
+            _OBS("S1", "Botanic Gardens", count=2),
+            _OBS("S2", "Kent Ridge Park", count=5),
+        ]
+        msg = format_consolidated_message(consolidate_alerts(alerts))
+        assert "(2\u20135)" in msg
+
+    def test_count_range_includes_one(self):
+        alerts = [
+            _OBS("S1", "Botanic Gardens", count=1),
+            _OBS("S2", "Kent Ridge Park", count=4),
+        ]
+        msg = format_consolidated_message(consolidate_alerts(alerts))
+        assert "(1\u20134)" in msg
 
     def test_media_icon_shown(self):
         msg = format_consolidated_message(self._make_consolidated(media=True))
