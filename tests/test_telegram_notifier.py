@@ -1,18 +1,9 @@
-"""
-Tests for telegram_notifier.py (consolidate_alerts, format_consolidated_message).
+"""Tests for species consolidation and Telegram formatting."""
 
-send_alerts requires live Telegram credentials so is not tested here.
-"""
-
-from datetime import timedelta
 from unittest.mock import patch
 
-import pytest
-
-# SPECIES_RARITY loads from CSV at import time; patch it to an empty dict so
-# tests are hermetic (unknown species sort first, same as vagrant behaviour).
-with patch("src.telegram_notifier.load_rarity_data", return_value={}):
-    from src.telegram_notifier import consolidate_alerts, format_consolidated_message
+from src.alert_processing import consolidate_alerts
+from src.telegram_notifier import format_consolidated_message
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -80,7 +71,7 @@ class TestConsolidateAlerts:
 
     def test_rarity_sort_unknown_first(self):
         """Species absent from SPECIES_RARITY (freq=0) must sort before known ones."""
-        with patch("src.telegram_notifier.SPECIES_RARITY", {"Common Myna": 0.8}):
+        with patch("src.alert_processing.SPECIES_RARITY", {"Common Myna": 0.8}):
             alerts = [
                 {**_OBS("S1", "Loc A"), "comName": "Common Myna"},
                 {**_OBS("S2", "Loc B"), "comName": "Straw-headed Bulbul"},

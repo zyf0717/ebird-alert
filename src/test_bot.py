@@ -6,8 +6,18 @@ Test script to send a message using the Telegram bot.
 import os
 import sys
 
-import requests
 from dotenv import load_dotenv
+
+if __package__:
+    from .delivery_http import DeliveryError
+    from .telegram_notifier import send_message
+else:
+    # Preserve the existing direct-script entry point.
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from src.delivery_http import DeliveryError
+    from src.telegram_notifier import send_message
 
 # Load environment variables from .env file
 load_dotenv()
@@ -30,45 +40,17 @@ def send_test_message(chat_id: str, message: str) -> bool:
         print("❌ Error: TELEGRAM_BOT_TOKEN not found in environment")
         return False
 
-    url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
-
-    payload = {
-        "chat_id": chat_id,
-        "text": message,
-        "parse_mode": "Markdown",
-    }
-
     try:
-        print(f"📤 Sending test message to {chat_id}...")
-        response = requests.post(url, json=payload, timeout=10)
-        response.raise_for_status()
-
-        result = response.json()
-        if result.get("ok"):
-            print("✅ Message sent successfully!")
-            print(f"Message ID: {result['result']['message_id']}")
-            return True
-        else:
-            print(f"❌ Failed to send message: {result.get('description')}")
-            return False
-
-    except requests.exceptions.RequestException as e:
-        print(f"❌ Error sending message: {e}")
-        if hasattr(e, "response") and e.response is not None:
-            try:
-                error_data = e.response.json()
-                print(f"Error details: {error_data.get('description')}")
-            except:
-                pass
+        message_id = send_message(bot_token, chat_id, {"text": message, "parse_mode": "Markdown"})
+    except DeliveryError as error:
+        print(f"Telegram delivery failed: {error}", file=sys.stderr)
         return False
+    print(f"Telegram confirmed message {message_id}")
+    return True
 
 
 if __name__ == "__main__":
-    # Get chat_id from environment or command line
-    chat_id = os.getenv("TELEGRAM_CHAT_ID")
-
-    if len(sys.argv) > 1:
-        chat_id = sys.argv[1]
+    chat_id = sys.argv[1] if len(sys.argv) > 1 else os.getenv("TELEGRAM_CHAT_ID")
 
     if not chat_id:
         print("❌ Error: TELEGRAM_CHAT_ID not found")
