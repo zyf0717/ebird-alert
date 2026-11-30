@@ -66,6 +66,7 @@ def cron(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "fetch_notable_sightings", fetch)
     durations = AsyncMock(return_value={"S1": None})
     monkeypatch.setattr("src.alert_processing.fetch_durations_async", durations)
+    monkeypatch.setattr("src.alert_processing.fetch_checklists_async", AsyncMock(return_value={}))
     post = Mock(side_effect=AssertionError("Unexpected delivery request"))
     monkeypatch.setattr("src.delivery_http.requests.post", post)
     # Use a controllable clock for backoff without sleeps.
@@ -243,7 +244,7 @@ def test_single_destination_on_fresh_install(cron, monkeypatch, transport):
     post.assert_called_once()
     payload = post.call_args.kwargs["json"]
     if transport == "discord":
-        assert payload["content"].endswith(f" | {custom_emoji}")
+        assert payload["content"].endswith(f" · {custom_emoji}")
     else:
         assert payload["text"].endswith(" | 📷")
     assert [row["destination"] for row in chunk_rows(path)] == [transport]
@@ -257,3 +258,45 @@ def test_overlapping_cron_run_skips_fetch_and_delivery(cron):
         assert main.run(path) == 0
         fetch.assert_not_called()
         post.assert_not_called()
+
+
+def test_consolidated_comments_attach_to_matching_observations_in_discord(cron, monkeypatch):
+    path, fetch, durations, post, _ = cron
+    fetch.return_value = [
+        {**sighting(), "obsId": "O1", "hasComments": False},
+        {**sighting("S2"), "obsId": "O2", "hasComments": False},
+        {**sighting(code="other", species="Other Bird"), "obsId": "O3"},
+    ]
+    checklists = AsyncMock(return_value={
+        "S1": {
+            "durationHrs": 1.617,
+            "comments": "Whole-checklist note",
+            "obs": [
+                {"speciesCode": "sthbul1", "obsId": "wrong", "comments": "Wrong observation"},
+                {"speciesCode": "sthbul1", "obsId": "O1", "comments": "First observation. " * 12},
+                {"speciesCode": "other", "obsId": "O3"},
+            ],
+        },
+        "S2": {
+            "obs": [
+                {"speciesCode": "sthbul1", "obsId": "O2", "comments": "Second observation"},
+            ],
+        },
+    })
+    monkeypatch.setattr("src.alert_processing.fetch_checklists_async", checklists)
+    post.side_effect = [confirmed("telegram", 1), confirmed("discord", 2)]
+
+    assert main.run(path) == 0
+    checklists.assert_awaited_once_with(["S1", "S2"], "ebird-test-secret")
+    durations.assert_not_awaited()
+    telegram, discord = [call.kwargs["json"] for call in post.call_args_list]
+    assert "First observation" not in telegram["text"]
+    assert "Second observation" not in telegram["text"]
+    assert "Whole-checklist note" not in discord["content"]
+    assert "Wrong observation" not in discord["content"]
+    lines = discord["content"].splitlines()
+    first = lines.index("> *" + ("First observation. " * 12).strip() + "*")
+    assert "07:02–08:39" in lines[first - 1]
+    assert "S1)" in lines[first - 1]
+    second = next(index for index, line in enumerate(lines) if "S2)" in line)
+    assert lines[second + 1] == "> *Second observation*"

@@ -2,12 +2,14 @@
 
 import asyncio
 import logging
+import math
 from collections import defaultdict
 from pathlib import Path
 from typing import Dict, List
 
 import pandas as pd
 
+from .fetch_checklists import fetch_checklists_async
 from .fetch_duration import CHECKLIST_ID, fetch_durations_async
 
 logger = logging.getLogger(__name__)
@@ -76,6 +78,8 @@ def consolidate_alerts(alerts: List[Dict]) -> List[Dict]:
                 "obsDt": alert.get("obsDt"),
                 "howMany": alert.get("howMany"),
                 "subId": alert.get("subId"),
+                "speciesCode": alert.get("speciesCode"),
+                "obsId": alert.get("obsId"),
                 "hasRichMedia": alert.get("hasRichMedia"),
                 "userDisplayName": alert.get("userDisplayName") or "Anonymous",
             }
@@ -101,8 +105,41 @@ def consolidate_alerts(alerts: List[Dict]) -> List[Dict]:
     return consolidated
 
 
-def prepare_alerts(alerts: list[dict]) -> dict:
-    """Consolidate sightings and gather durations for each distinct checklist."""
+def _checklist_duration(checklist):
+    hours = checklist.get("durationHrs")
+    if isinstance(hours, (int, float)) and math.isfinite(hours) and hours > 0:
+        return f"PT{round(hours * 60)}M"
+    return None
+
+
+def _observation_comment(checklist, observation):
+    records = checklist.get("obs")
+    if not isinstance(records, list):
+        return ""
+    candidates = [
+        item for item in records
+        if isinstance(item, dict) and item.get("speciesCode") == observation["speciesCode"]
+    ]
+    obs_id = observation["obsId"]
+    if obs_id:
+        match = next((item for item in candidates if item.get("obsId") == obs_id), {})
+    else:
+        match = candidates[0] if len(candidates) == 1 else {}
+    comment = match.get("comments")
+    return comment.strip() if isinstance(comment, str) else ""
+
+
+async def _fetch_checklist_details(sub_ids, api_key):
+    checklists = await fetch_checklists_async(sub_ids, api_key) if api_key else {}
+    durations = {sub_id: _checklist_duration(data) for sub_id, data in checklists.items()}
+    missing = [sub_id for sub_id in sub_ids if sub_id not in checklists]
+    if missing:
+        durations.update(await fetch_durations_async(missing))
+    return checklists, durations
+
+
+def prepare_alerts(alerts: list[dict], *, checklist_api_key: str | None = None) -> dict:
+    """Consolidate sightings and enrich each distinct checklist."""
     species = consolidate_alerts(alerts)
     sub_ids = list(
         dict.fromkeys(
@@ -112,5 +149,13 @@ def prepare_alerts(alerts: list[dict]) -> dict:
             if CHECKLIST_ID.fullmatch(obs["subId"] or "")
         )
     )
-    durations = asyncio.run(fetch_durations_async(sub_ids)) if sub_ids else {}
+    checklists, durations = (
+        asyncio.run(_fetch_checklist_details(sub_ids, checklist_api_key)) if sub_ids else ({}, {})
+    )
+    for alert in species:
+        for obs in alert["observations"]:
+            if obs["subId"] in checklists:
+                comment = _observation_comment(checklists[obs["subId"]], obs)
+                if comment:
+                    obs["comment"] = comment
     return {"species": species, "durations": durations}

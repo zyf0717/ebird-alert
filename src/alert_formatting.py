@@ -8,6 +8,7 @@ from typing import NamedTuple
 from .fetch_duration import CHECKLIST_BASE_URL, CHECKLIST_ID, parse_iso_duration
 
 CAMERA_EMOJI = "📷"
+_DISCORD_MESSAGE_START = "\u2800\n"
 
 _DISCORD_MARKDOWN = re.compile(r"([\\`*_~|\[\]()<>#!])")
 _TELEGRAM_MARKDOWN = re.compile(r"[\\`*_\[\]]")
@@ -74,10 +75,15 @@ def _title(alert, mode, compact=False):
 
 
 def _location(text, mode):
-    return _line(mode, f"📍 {_escape(text, mode)}", f"📍 {text}")
+    escaped = _escape(text, mode)
+    if mode == "Discord" and escaped:
+        escaped = f"**{escaped}**"
+    return _line(mode, f"📍 {escaped}", f"📍 {text}")
 
 
 def _observation(obs, durations, mode, media_emoji, compact=False):
+    separator = " · " if mode == "Discord" else " | "
+    row_prefix = "" if mode == "Discord" else "📅 "
     sub_id = obs["subId"]
     when = _text(obs["obsDt"], compact)
     try:
@@ -85,27 +91,50 @@ def _observation(obs, durations, mode, media_emoji, compact=False):
     except ValueError:
         pass
     else:
-        when = start.strftime("%b %-d | %H:%M")
+        when = separator.join((start.strftime("%b %-d"), start.strftime("%H:%M")))
         duration = durations.get(sub_id)
         elapsed = parse_iso_duration(duration) if duration else None
         if elapsed is not None:
             when += "–" + (start + elapsed).strftime("%H:%M")
 
-    text = f"📅 {_escape(when, mode)}"
-    visible = f"📅 {when}"
+    text = row_prefix + _escape(when, mode)
+    visible = row_prefix + when
     if CHECKLIST_ID.fullmatch(sub_id or ""):
         name = _text(obs["userDisplayName"], compact)
         label = _escape(name, mode)
         url = CHECKLIST_BASE_URL + sub_id
         if mode == "HTML":
-            text += f' | <a href="{url}">{label}</a>'
+            text += f'{separator}<a href="{url}">{label}</a>'
         else:
-            text += f" | [{label}]({url})"
-        visible += f" | {name}"
+            text += f"{separator}[{label}]({url})"
+        visible += separator + name
     if obs["hasRichMedia"]:
-        text += f" | {media_emoji}"
-        visible += f" | {media_emoji}"
+        text += separator + media_emoji
+        visible += separator + media_emoji
     return _line(mode, text.rstrip(), visible.rstrip())
+
+
+def _comment_line(escaped_text):
+    text = f"> *{escaped_text.strip()}*"
+    return Line(text, _length(text))
+
+
+def _split_comment(comment, budget):
+    """Fit a long note without cutting an escaped character in half."""
+    parts = []
+    markup_size = _comment_line("").size
+    size = markup_size
+    for character in comment:
+        escaped = _escape(character, "Discord")
+        units = _length(escaped)
+        if size + units > budget:
+            yield _comment_line("".join(parts))
+            parts = []
+            size = markup_size
+        parts.append(escaped)
+        size += units
+    if parts:
+        yield _comment_line("".join(parts))
 
 
 def _species_blocks(alert, durations, mode, media_emoji, limit):
@@ -113,8 +142,17 @@ def _species_blocks(alert, durations, mode, media_emoji, limit):
     locations = [_text(location) for location in alert["locations"]]
     location_summary = locations[0] if len(locations) == 1 else "Locations: " + ", ".join(locations)
     observations = alert["observations"]
-    details = [_observation(obs, durations, mode, media_emoji) for obs in observations]
-    block = [title, _location(location_summary, mode), *details]
+    details = []
+    for obs in observations:
+        comment = _text(obs.get("comment")).strip() if mode == "Discord" else ""
+        lines = [_observation(obs, durations, mode, media_emoji)]
+        if comment:
+            lines.append(_comment_line(_escape(comment, "Discord")))
+        details.append((lines, comment))
+
+    block = [title, _location(location_summary, mode)]
+    for lines, _ in details:
+        block.extend(lines)
     if _lines_size(block) <= limit:
         yield block
         return
@@ -123,9 +161,10 @@ def _species_blocks(alert, durations, mode, media_emoji, limit):
     compact_title = _title(alert, mode, compact=True)
     block = [title]
     size = title.size
-    for obs, detail in zip(observations, details):
+    for obs, (lines, comment) in zip(observations, details):
         location = _location(_text(obs["locName"]), mode)
-        added = location.size + detail.size + 2
+        entry = [location, *lines]
+        added = _lines_size(entry) + 1
         if size + added > limit and len(block) > 1:
             yield block
             block = [title]
@@ -133,16 +172,23 @@ def _species_blocks(alert, durations, mode, media_emoji, limit):
         if size + added > limit:
             location = _location(_text(obs["locName"], compact=True), mode)
             detail = _observation(obs, durations, mode, media_emoji, compact=True)
-            yield [compact_title, location, detail]
+            compact_block = [compact_title, location, detail]
+            if comment:
+                budget = limit - _lines_size(compact_block) - 1
+                for part in _split_comment(comment, budget):
+                    yield [*compact_block, part]
+            else:
+                yield compact_block
         else:
-            block.extend((location, detail))
+            block.extend(entry)
             size += added
     if len(block) > 1:
         yield block
 
 
 def render_chunks(species, durations, mode, *, media_emoji=CAMERA_EMOJI):
-    limit = 2000 if mode == "Discord" else 4096
+    spacer = _DISCORD_MESSAGE_START if mode == "Discord" else ""
+    limit = 2000 - _length(spacer) if mode == "Discord" else 4096
     chunks = []
     blocks = []
     size = 0
@@ -150,11 +196,11 @@ def render_chunks(species, durations, mode, *, media_emoji=CAMERA_EMOJI):
         for block in _species_blocks(alert, durations, mode, media_emoji, limit):
             block_size = _lines_size(block)
             if blocks and size + 2 + block_size > limit:
-                chunks.append("\n\n".join(blocks))
+                chunks.append(spacer + "\n\n".join(blocks))
                 blocks = []
                 size = 0
             size += block_size + (2 if blocks else 0)
             blocks.append("\n".join(line.text for line in block))
     if blocks:
-        chunks.append("\n\n".join(blocks))
+        chunks.append(spacer + "\n\n".join(blocks))
     return chunks

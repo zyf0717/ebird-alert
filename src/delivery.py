@@ -61,11 +61,13 @@ def configured_destinations():
     return destinations, errors
 
 
-def _prepare_chunks(db, job, destination):
+def _prepare_chunks(db, job, destination, checklist_api_key):
     batch_id = job["batch_id"]
     prepared = get_prepared(db, batch_id)
     if prepared is None:
-        prepared = prepare_alerts(batch_observations(db, batch_id))
+        prepared = prepare_alerts(
+            batch_observations(db, batch_id), checklist_api_key=checklist_api_key
+        )
         save_prepared(db, batch_id, prepared)
     save_payloads(db, job["id"], destination.render(prepared))
 
@@ -79,11 +81,13 @@ def _retry_at(error, previous_attempts):
     return time.time() + delay
 
 
-def drain(db, destinations):
+def drain(db, destinations, *, api_key=None):
     """Attempt due jobs in order and let each destination fail independently."""
     healthy = True
     deferred = set()
-    for job in pending_jobs(db):
+    jobs = pending_jobs(db)
+    discord_batches = {job["batch_id"] for job in jobs if job["destination"] == "discord"}
+    for job in jobs:
         name = job["destination"]
         batch_id = job["batch_id"]
         destination = destinations.get(name)
@@ -97,7 +101,8 @@ def drain(db, destinations):
         job_id = job["id"]
         chunk = next_chunk(db, job_id)
         if chunk is None:
-            _prepare_chunks(db, job, destination)
+            checklist_api_key = api_key if batch_id in discord_batches else None
+            _prepare_chunks(db, job, destination, checklist_api_key)
             chunk = next_chunk(db, job_id)
         if chunk["retry_at"] is None:
             logger.error("Batch %s %s needs recovery: %s", batch_id, name, chunk["error"])
