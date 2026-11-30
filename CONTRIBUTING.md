@@ -1,4 +1,4 @@
-# Contributing
+# Contributing to eBird Alerts
 
 Use `uv sync --locked` to install the Python 3.12 environment with test dependencies. For the notebooks in `sandbox/`, add `--group notebook`. Tests use synthetic credentials, mocked delivery requests, and temporary SQLite databases.
 

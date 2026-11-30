@@ -56,7 +56,7 @@ if __name__ == "__main__":
 
     # Send test message
     test_message = (
-        "🧪 <b>Test Message</b>\n\nThis is a test message from the eBird Alert bot."
+        "🧪 <b>Test Message</b>\n\nThis is a test message from the eBird Alerts bot."
     )
     success = send_test_message(chat_id, test_message)
 

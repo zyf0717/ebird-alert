@@ -1,4 +1,4 @@
-# Operations
+# eBird Alerts operations
 
 ## Discord smoke test
 
@@ -8,7 +8,7 @@ Create a webhook in a test channel. Put its URL in a dedicated file at `data/dis
 uv run --locked --no-dev python -m src.test_discord data/discord-smoke.env
 ```
 
-The command posts one synthetic message, headed **eBird Alert delivery test**, and prints the message ID confirmed by Discord. Check the channel for the message.
+The command posts one synthetic message, headed **eBird Alerts delivery test**, and prints the message ID confirmed by Discord. Check the channel for the message.
 
 ## Upgrade an existing installation
 
@@ -29,7 +29,7 @@ The deployment command fast-forwards the production checkout in place. The alert
 Install uv and Python 3.12 on the production host. Run these commands for a production checkout that already contains `pyproject.toml` and `uv.lock`. Adjust the interpreter and executable paths for the host.
 
 ```sh
-prod="$HOME/services/ebird-alert"
+prod="$HOME/services/ebird-alerts"
 uv_exe="$(command -v uv)"
 install -d -m 700 "$prod/data"
 /usr/bin/python3 "$prod/scripts/production.py" bootstrap --uv "$uv_exe"
@@ -39,8 +39,8 @@ install -m 700 "$prod/scripts/production.py" "$prod/data/production.py"
 Back up the current crontab, then route the five-minute alert entry through the launcher and add a deployment check two minutes later. Substitute absolute paths in cron.
 
 ```cron
-*/5 * * * * /usr/bin/python3 /path/to/ebird-alert/data/production.py run
-2-59/5 * * * * /usr/bin/python3 /path/to/ebird-alert/data/production.py deploy --uv /path/to/uv >> /path/to/ebird-alert/data/deploy.log 2>&1
+*/5 * * * * /usr/bin/python3 /path/to/ebird-alerts/data/production.py run
+2-59/5 * * * * /usr/bin/python3 /path/to/ebird-alerts/data/production.py deploy --uv /path/to/uv >> /path/to/ebird-alerts/data/deploy.log 2>&1
 ```
 
 Check `data/deploy.log` for deployed SHAs and errors. Pending or failed CI, an unavailable GitHub API, or a failed environment build leaves the existing release active. To roll back an application change, revert it on `main`. The revert follows the same CI and deployment process.

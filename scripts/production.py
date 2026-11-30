@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run eBird Alert and deploy passing main commits from the production checkout."""
+"""Run eBird Alerts and deploy passing main commits from the production checkout."""
 
 import argparse
 import fcntl
@@ -16,8 +16,9 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-UPSTREAM = "https://github.com/zyf0717/ebird-alert.git"
-WORKFLOW_RUNS = "https://api.github.com/repos/zyf0717/ebird-alert/actions/workflows/ci.yml/runs"
+REPOSITORY = "zyf0717/ebird-alerts"
+UPSTREAM = f"https://github.com/{REPOSITORY}.git"
+WORKFLOW_RUNS = f"https://api.github.com/repos/{REPOSITORY}/actions/workflows/ci.yml/runs"
 MAIN = "refs/heads/main"
 ORIGIN_MAIN = "refs/remotes/origin/main"
 ENV_FILES = ("pyproject.toml", "uv.lock")

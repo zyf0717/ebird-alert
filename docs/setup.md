@@ -1,4 +1,4 @@
-# Setup
+# eBird Alerts setup
 
 Create the uv environment from the [quick start](../README.md#quick-start). Run the application from the repository root so its relative paths resolve to the correct `data/` directory.
 
@@ -37,7 +37,7 @@ From the repository root, run `uv run --locked --no-dev python -m src.main` for 
 For a standalone checkout, run `uv sync --locked --no-dev` once and point cron at the environment’s Python. This example runs every 15 minutes. For managed production, use the [production launcher](operations.md#install-the-production-launcher).
 
 ```cron
-*/15 * * * * cd /path/to/ebird-alert && .venv/bin/python -m src.main
+*/15 * * * * cd /path/to/ebird-alerts && .venv/bin/python -m src.main
 ```
 
 To enable frequency-based sorting, place a CSV at `data/species_rarity.csv` with `species` and `frequency` columns. Lower frequencies sort first. Species missing from the CSV are treated as having frequency zero.

@@ -28,7 +28,7 @@ def checkouts(tmp_path, monkeypatch):
     (upstream / ".gitignore").write_text("data/\n.env\n")
     (upstream / production.LAUNCHER).parent.mkdir()
     (upstream / production.LAUNCHER).write_text("# Initial launcher\n")
-    (upstream / "pyproject.toml").write_text('[project]\nname = "ebird-alert"\n')
+    (upstream / "pyproject.toml").write_text('[project]\nname = "ebird-alerts"\n')
     (upstream / "uv.lock").write_text("version = 1\n")
     (upstream / "version").write_text("before\n")
     initial = commit(upstream, "Initial state")
@@ -157,7 +157,7 @@ def test_ignored_production_files_cannot_be_overwritten(checkouts, monkeypatch):
 
 
 def test_uv_sync_rebuilds_incomplete_environment_and_cron_uses_prepared_python(tmp_path, monkeypatch):
-    files = (b'[project]\nname = "ebird-alert"\n', b"version = 1\n")
+    files = (b'[project]\nname = "ebird-alerts"\n', b"version = 1\n")
     for name, content in zip(production.ENV_FILES, files, strict=True):
         (tmp_path / name).write_bytes(content)
     prefix = production.environment_path(tmp_path, files)
