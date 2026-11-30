@@ -7,12 +7,14 @@ Designed to run as a cron job.
 
 import logging
 import sqlite3
+import time
 from contextlib import closing
 from datetime import datetime
 
 import requests
 
 from .delivery_store import DB_PATH, enqueue, initialize_schema
+from .photo_store import observe_media
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +40,8 @@ def fetch_notable_sightings(api_key, region="SG", max_results=100):
 
 def store_alerts(sightings, db_path=DB_PATH, *, destinations=None):
     """Insert new sightings and, when destinations are supplied, queue their delivery."""
+    if destinations:
+        sightings = list(sightings)
     try:
         with closing(sqlite3.connect(db_path)) as conn:
             conn.execute("PRAGMA foreign_keys = ON")
@@ -47,8 +51,10 @@ def store_alerts(sightings, db_path=DB_PATH, *, destinations=None):
 
             with conn:
                 new_alerts = _insert_sightings(conn, sightings)
-                if new_alerts and destinations:
-                    enqueue(conn, new_alerts, destinations)
+                if destinations:
+                    observe_media(conn, sightings, time.time())
+                    if new_alerts:
+                        enqueue(conn, new_alerts, destinations)
             return new_alerts
     except sqlite3.Error as error:
         logger.error("Database error: %s", error)

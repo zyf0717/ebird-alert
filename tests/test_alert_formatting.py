@@ -114,14 +114,18 @@ def test_no_messages_for_empty_batch():
 def test_discord_keeps_entire_long_comment_with_observation_context():
     batch = prepared(sighting())
     source = "a*🐦" * 1000
-    batch["species"][0]["observations"][0]["comment"] = source
-    payloads = discord_notifier.render_payloads(batch)
-    assert len(payloads) > 1
+    observation = batch["species"][0]["observations"][0]
+    observation.update(comment=source, hasPhoto=False, speciesCode="sthbul1")
+    emoji = "<:togger:123456789012345678>"
+    messages = discord_notifier.render_delivery(batch, togger_emoji=emoji)
+    assert len(messages) > 1
     comment_segments = []
-    for payload in payloads:
+    for payload, slots in messages:
         content = payload["content"]
-        assert len(content.encode("utf-16-le")) // 2 <= 2000
-        assert "[Alice](https://ebird.org/checklist/S1)" in content
+        (index, slot), = slots
+        assert (slot.sub_id, slot.species_code, slot.suffix) == ("S1", "sthbul1", f" · {emoji}")
+        assert content.split("\n")[index].endswith("[Alice](https://ebird.org/checklist/S1)")
+        assert len((content + slot.suffix).encode("utf-16-le")) // 2 <= 2000
         segment = content.split("\n> *", 1)[1]
         assert segment.endswith("*")
         assert not segment[:-1].endswith("\\")

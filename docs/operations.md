@@ -60,3 +60,10 @@ python -m src.recover_deliveries retry 42 discord
 Replace `42` with a batch ID from the listing and choose `discord` or `telegram`. The next cron run processes the retry, preserving observation history and confirmed chunks. If a provider accepts a message but the confirmation is lost or the process exits before recording it, retrying can duplicate that chunk.
 
 A queued job is tied to its original Telegram chat ID or Discord webhook ID. Restore that destination to resume its pending jobs. After rotating a credential for the same destination, use the recovery command if the job is parked.
+
+
+## Photo markers on existing alerts
+
+Alerts sent after this feature is enabled show the photo marker when the eBird checklist reports a photo for that sighting. If photos are added later, a change from false to true in the five-minute feed’s media flag triggers a checklist lookup. The app checks up to 20 triggered checklists per run and makes up to three attempts per trigger. A photo can be missed if the media flag stays set or the sighting leaves the feed before it changes.
+
+When a photo is confirmed, the app edits the original message to add `:togger:` in Discord or 📷 in Telegram. Discord uses 📷 when the custom emoji is unavailable in configuration. Automatic edits preserve Discord text changed outside the app. Telegram updates are based on the text saved at delivery.
