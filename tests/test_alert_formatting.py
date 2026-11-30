@@ -43,7 +43,7 @@ def test_discord_escapes_display_text_and_disables_mentions_and_previews():
     payload, = discord_notifier.render_payloads(prepared(obs))
     assert payload == {
         "content": (
-            "\u2800\n🐦 **\\*Bird\\*** (2)\n📍 **\\[\\#pond\\] @everyone \\<@123\\>**\n"
+            "\u2800\n🐦 **\\*Bird\\*** (2)\n📍 \\[\\#pond\\] @everyone \\<@123\\>\n"
             "Feb 19 · 07:02 · [Alice \\[Birder\\]](https://ebird.org/checklist/S1) · 📷"
         ),
         "allowed_mentions": {"parse": []},

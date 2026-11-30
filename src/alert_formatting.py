@@ -75,10 +75,7 @@ def _title(alert, mode, compact=False):
 
 
 def _location(text, mode):
-    escaped = _escape(text, mode)
-    if mode == "Discord" and escaped:
-        escaped = f"**{escaped}**"
-    return _line(mode, f"📍 {escaped}", f"📍 {text}")
+    return _line(mode, f"📍 {_escape(text, mode)}", f"📍 {text}")
 
 
 def _observation(obs, durations, mode, media_emoji, compact=False):
