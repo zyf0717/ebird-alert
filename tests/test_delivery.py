@@ -60,6 +60,7 @@ def cron(tmp_path, monkeypatch):
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", BOT_TOKEN)
     monkeypatch.setenv("TELEGRAM_CHAT_ID", TARGETS["telegram"])
     monkeypatch.setenv("DISCORD_WEBHOOK_URL", WEBHOOK)
+    monkeypatch.delenv("DISCORD_TOGGER_EMOJI", raising=False)
     monkeypatch.setattr(main, "load_dotenv", lambda: None)
     fetch = Mock(return_value=[sighting()])
     monkeypatch.setattr(main, "fetch_notable_sightings", fetch)
@@ -229,6 +230,8 @@ def test_invalid_configuration_refuses_ingest(cron, monkeypatch, settings):
 @pytest.mark.parametrize("transport", ["telegram", "discord"])
 def test_single_destination_on_fresh_install(cron, monkeypatch, transport):
     path, _, _, post, _ = cron
+    custom_emoji = "<:togger:123456789012345678>"
+    monkeypatch.setenv("DISCORD_TOGGER_EMOJI", custom_emoji)
     if transport == "discord":
         monkeypatch.delenv("TELEGRAM_BOT_TOKEN")
         monkeypatch.delenv("TELEGRAM_CHAT_ID")
@@ -238,6 +241,11 @@ def test_single_destination_on_fresh_install(cron, monkeypatch, transport):
     post.return_value = confirmed(transport, 1)
     assert main.run(path) == 0
     post.assert_called_once()
+    payload = post.call_args.kwargs["json"]
+    if transport == "discord":
+        assert payload["content"].endswith(f" | {custom_emoji}")
+    else:
+        assert payload["text"].endswith(" | 📷")
     assert [row["destination"] for row in chunk_rows(path)] == [transport]
 
 

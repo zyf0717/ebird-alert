@@ -7,6 +7,8 @@ from typing import NamedTuple
 
 from .fetch_duration import CHECKLIST_BASE_URL, CHECKLIST_ID, parse_iso_duration
 
+CAMERA_EMOJI = "📷"
+
 _DISCORD_MARKDOWN = re.compile(r"([\\`*_~|\[\]()<>#!])")
 _TELEGRAM_MARKDOWN = re.compile(r"[\\`*_\[\]]")
 
@@ -75,7 +77,7 @@ def _location(text, mode):
     return _line(mode, f"📍 {_escape(text, mode)}", f"📍 {text}")
 
 
-def _observation(obs, durations, mode, compact=False):
+def _observation(obs, durations, mode, media_emoji, compact=False):
     sub_id = obs["subId"]
     when = _text(obs["obsDt"], compact)
     try:
@@ -92,10 +94,7 @@ def _observation(obs, durations, mode, compact=False):
     text = f"📅 {_escape(when, mode)}"
     visible = f"📅 {when}"
     if CHECKLIST_ID.fullmatch(sub_id or ""):
-        name = (
-            "eBird.org checklist" if mode == "Discord"
-            else _text(obs["userDisplayName"], compact)
-        )
+        name = _text(obs["userDisplayName"], compact)
         label = _escape(name, mode)
         url = CHECKLIST_BASE_URL + sub_id
         if mode == "HTML":
@@ -104,17 +103,17 @@ def _observation(obs, durations, mode, compact=False):
             text += f" | [{label}]({url})"
         visible += f" | {name}"
     if obs["hasRichMedia"]:
-        text += " | 📷"
-        visible += " | 📷"
+        text += f" | {media_emoji}"
+        visible += f" | {media_emoji}"
     return _line(mode, text.rstrip(), visible.rstrip())
 
 
-def _species_blocks(alert, durations, mode, limit):
+def _species_blocks(alert, durations, mode, media_emoji, limit):
     title = _title(alert, mode)
     locations = [_text(location) for location in alert["locations"]]
     location_summary = locations[0] if len(locations) == 1 else "Locations: " + ", ".join(locations)
     observations = alert["observations"]
-    details = [_observation(obs, durations, mode) for obs in observations]
+    details = [_observation(obs, durations, mode, media_emoji) for obs in observations]
     block = [title, _location(location_summary, mode), *details]
     if _lines_size(block) <= limit:
         yield block
@@ -133,7 +132,7 @@ def _species_blocks(alert, durations, mode, limit):
             size = title.size
         if size + added > limit:
             location = _location(_text(obs["locName"], compact=True), mode)
-            detail = _observation(obs, durations, mode, compact=True)
+            detail = _observation(obs, durations, mode, media_emoji, compact=True)
             yield [compact_title, location, detail]
         else:
             block.extend((location, detail))
@@ -142,13 +141,13 @@ def _species_blocks(alert, durations, mode, limit):
         yield block
 
 
-def render_chunks(species, durations, mode):
+def render_chunks(species, durations, mode, *, media_emoji=CAMERA_EMOJI):
     limit = 2000 if mode == "Discord" else 4096
     chunks = []
     blocks = []
     size = 0
     for alert in species:
-        for block in _species_blocks(alert, durations, mode, limit):
+        for block in _species_blocks(alert, durations, mode, media_emoji, limit):
             block_size = _lines_size(block)
             if blocks and size + 2 + block_size > limit:
                 chunks.append("\n\n".join(blocks))

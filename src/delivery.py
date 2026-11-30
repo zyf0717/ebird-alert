@@ -50,8 +50,10 @@ def configured_destinations():
         if target_id is None:
             errors.append("DISCORD_WEBHOOK_URL must be an HTTPS Discord webhook URL")
         else:
+            togger_emoji = os.getenv("DISCORD_TOGGER_EMOJI", "")
             destinations["discord"] = Destination(
-                target_id, discord_notifier.render_payloads,
+                target_id,
+                partial(discord_notifier.render_payloads, togger_emoji=togger_emoji),
                 partial(discord_notifier.send_message, url),
             )
     if not destinations:

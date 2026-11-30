@@ -1,6 +1,8 @@
 import re
 from html import unescape
 
+import pytest
+
 from src import discord_notifier, telegram_notifier
 from src.alert_processing import consolidate_alerts
 
@@ -37,15 +39,36 @@ def test_telegram_normal_output_is_unchanged():
 
 def test_discord_escapes_display_text_and_disables_mentions_and_previews():
     obs = sighting(species="*Bird*", location="[#pond] @everyone\n<@123>")
+    obs["userDisplayName"] = "Alice [Birder]"
     payload, = discord_notifier.render_payloads(prepared(obs))
     assert payload == {
         "content": (
             "🐦 **\\*Bird\\*** (2)\n📍 \\[\\#pond\\] @everyone \\<@123\\>\n"
-            "📅 Feb 19 \\| 07:02 | [eBird.org checklist](https://ebird.org/checklist/S1) | 📷"
+            "📅 Feb 19 \\| 07:02 | [Alice \\[Birder\\]](https://ebird.org/checklist/S1) | 📷"
         ),
         "allowed_mentions": {"parse": []},
         "flags": 4,
     }
+
+
+@pytest.mark.parametrize(
+    ("setting", "expected"),
+    [
+        ("<:togger:123456789012345678>", "<:togger:123456789012345678>"),
+        ("<a:togger:123456789012345678>", "<a:togger:123456789012345678>"),
+        ("", "📷"),
+        (":togger:", "📷"),
+    ],
+)
+def test_discord_uses_custom_emoji_only_for_observations_with_media(setting, expected):
+    with_media = sighting()
+    without_media = {**sighting("S2"), "hasRichMedia": False}
+    payload, = discord_notifier.render_payloads(
+        prepared(with_media, without_media), togger_emoji=setting
+    )
+    first, second = payload["content"].splitlines()[-2:]
+    assert first.endswith(f"[Alice](https://ebird.org/checklist/S1) | {expected}")
+    assert second.endswith("[Alice](https://ebird.org/checklist/S2)")
 
 
 def test_discord_splits_between_observations_and_compacts_oversized_display_text():
