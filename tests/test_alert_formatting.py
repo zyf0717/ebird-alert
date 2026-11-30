@@ -43,8 +43,8 @@ def test_discord_escapes_display_text_and_disables_mentions_and_previews():
     payload, = discord_notifier.render_payloads(prepared(obs))
     assert payload == {
         "content": (
-            "🐦 **\\*Bird\\*** (2)\n📍 \\[\\#pond\\] @everyone \\<@123\\>\n"
-            "📅 Feb 19 \\| 07:02 | [Alice \\[Birder\\]](https://ebird.org/checklist/S1) | 📷"
+            "\u2800\n🐦 **\\*Bird\\*** (2)\n📍 **\\[\\#pond\\] @everyone \\<@123\\>**\n"
+            "Feb 19 · 07:02 · [Alice \\[Birder\\]](https://ebird.org/checklist/S1) · 📷"
         ),
         "allowed_mentions": {"parse": []},
         "flags": 4,
@@ -67,7 +67,7 @@ def test_discord_uses_custom_emoji_only_for_observations_with_media(setting, exp
         prepared(with_media, without_media), togger_emoji=setting
     )
     first, second = payload["content"].splitlines()[-2:]
-    assert first.endswith(f"[Alice](https://ebird.org/checklist/S1) | {expected}")
+    assert first.endswith(f"[Alice](https://ebird.org/checklist/S1) · {expected}")
     assert second.endswith("[Alice](https://ebird.org/checklist/S2)")
 
 
@@ -80,7 +80,7 @@ def test_discord_splits_between_observations_and_compacts_oversized_display_text
     messages = [payload["content"] for payload in payloads]
     assert len(messages) >= 3
     assert all(len(message.encode("utf-16-le")) // 2 <= 2000 for message in messages)
-    assert all(message.startswith("🐦 **鳥📷**") for message in messages)
+    assert all(message.startswith("\u2800\n🐦 **鳥📷**") for message in messages)
     assert "…" in "\n".join(messages)
     assert [
         f"checklist/{obs['subId']})"
@@ -109,3 +109,21 @@ def test_telegram_uses_safe_html_and_splits_large_species():
 def test_no_messages_for_empty_batch():
     assert telegram_notifier.render_payloads(prepared()) == []
     assert discord_notifier.render_payloads(prepared()) == []
+
+
+def test_discord_keeps_entire_long_comment_with_observation_context():
+    batch = prepared(sighting())
+    source = "a*🐦" * 1000
+    batch["species"][0]["observations"][0]["comment"] = source
+    payloads = discord_notifier.render_payloads(batch)
+    assert len(payloads) > 1
+    comment_segments = []
+    for payload in payloads:
+        content = payload["content"]
+        assert len(content.encode("utf-16-le")) // 2 <= 2000
+        assert "[Alice](https://ebird.org/checklist/S1)" in content
+        segment = content.split("\n> *", 1)[1]
+        assert segment.endswith("*")
+        assert not segment[:-1].endswith("\\")
+        comment_segments.append(segment[:-1])
+    assert "".join(comment_segments) == source.replace("*", r"\*")

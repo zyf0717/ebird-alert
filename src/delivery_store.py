@@ -96,7 +96,7 @@ def batch_observations(db, batch_id):
         dict(row)
         for row in db.execute("""
             SELECT a.comName, a.locName, a.obsDt, a.howMany,
-                   a.subId, a.hasRichMedia, a.userDisplayName
+                   a.subId, a.speciesCode, a.obsId, a.hasRichMedia, a.userDisplayName
             FROM delivery_observations o JOIN alerts a USING (subId, speciesCode)
             WHERE o.batch_id = ? ORDER BY o.position
         """, (batch_id,))

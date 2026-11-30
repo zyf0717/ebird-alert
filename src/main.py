@@ -46,7 +46,7 @@ def run(db_path=DB_PATH):
                         logger.info("Queued %s new sightings", len(new_alerts))
 
             with delivery_database(db_path) as db:
-                delivery_ok = drain(db, destinations)
+                delivery_ok = drain(db, destinations, api_key=api_key)
             return 0 if ingest_ok and delivery_ok else 1
     except (OSError, sqlite3.Error) as error:
         logger.error("Unable to run alert delivery: %s", error)
