@@ -1,16 +1,15 @@
 """Render sighting batches into independently valid message chunks."""
 
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from html import escape
 from typing import NamedTuple
 
-from .fetch_duration import CHECKLIST_BASE_URL, CHECKLIST_ID, parse_iso_duration
+from .fetch_checklists import CHECKLIST_BASE_URL, CHECKLIST_ID
 
 CAMERA_EMOJI = "📷"
 
 _DISCORD_MARKDOWN = re.compile(r"([\\`*_~|\[\]()<>#!])")
-_TELEGRAM_MARKDOWN = re.compile(r"[\\`*_\[\]]")
 
 
 class PhotoSlot(NamedTuple):
@@ -44,54 +43,35 @@ def _lines_size(lines):
     return sum(line.size for line in lines) + len(lines) - 1
 
 
-def telegram_parse_mode(species):
-    """Use legacy Markdown for existing output and HTML for metacharacters."""
-    for alert in species:
-        values = [alert["comName"], *alert["locations"]]
-        for obs in alert["observations"]:
-            values.extend((obs["obsDt"], obs["userDisplayName"]))
-        if any(_TELEGRAM_MARKDOWN.search(value or "") for value in values):
-            return "HTML"
-    return "Markdown"
+def _escape_discord(text):
+    return _DISCORD_MARKDOWN.sub(r"\\\1", text)
 
 
-def _escape(text, mode):
-    if mode == "Discord":
-        return _DISCORD_MARKDOWN.sub(r"\\\1", text)
-    if mode == "HTML":
-        return escape(text)
-    return text
+def _line(discord, text, visible):
+    return Line(text, _length(text if discord else visible))
 
 
-def _line(mode, text, visible):
-    return Line(text, _length(text if mode == "Discord" else visible))
-
-
-def _title(alert, mode, compact=False):
+def _title(alert, discord, compact=False):
     name = _text(alert["comName"], compact)
-    escaped = _escape(name, mode)
-    if mode == "Discord":
-        bold = f"**{escaped}**"
-    elif mode == "HTML":
-        bold = f"<b>{escaped}</b>"
-    else:
-        bold = f"*{escaped}*"
+    bold = f"**{_escape_discord(name)}**" if discord else f"<b>{escape(name)}</b>"
 
     counts = [obs["howMany"] for obs in alert["observations"] if obs["howMany"] is not None]
     count = ""
     if counts and max(counts) > 1:
         lo, hi = min(counts), max(counts)
         count = f" ({lo}–{hi})" if lo != hi else f" ({lo})"
-    return _line(mode, f"🐦 {bold}{count}", f"🐦 {name}{count}")
+    return _line(discord, f"🐦 {bold}{count}", f"🐦 {name}{count}")
 
 
-def _location(text, mode):
-    return _line(mode, f"📍 {_escape(text, mode)}", f"📍 {text}")
+def _location(text, discord):
+    escaped = _escape_discord(text) if discord else escape(text)
+    return _line(discord, f"📍 {escaped}", f"📍 {text}")
 
 
-def _observation(obs, durations, mode, media_emoji, *, compact=False, track_photos=False):
-    separator = " · " if mode == "Discord" else " | "
-    row_prefix = "" if mode == "Discord" else "📅 "
+def _observation(obs, discord, media_emoji, *, compact=False):
+    separator = " · " if discord else " | "
+    row_prefix = "" if discord else "📅 "
+    escape_text = _escape_discord if discord else escape
     sub_id = obs["subId"]
     checklist_link = CHECKLIST_ID.fullmatch(sub_id or "")
     when = _text(obs["obsDt"], compact)
@@ -101,29 +81,27 @@ def _observation(obs, durations, mode, media_emoji, *, compact=False, track_phot
         pass
     else:
         when = separator.join((start.strftime("%b %-d"), start.strftime("%H:%M")))
-        duration = durations.get(sub_id)
-        elapsed = parse_iso_duration(duration) if duration else None
-        if elapsed is not None:
-            when += "–" + (start + elapsed).strftime("%H:%M")
+        minutes = obs.get("durationMinutes")
+        if minutes is not None:
+            when += "–" + (start + timedelta(minutes=minutes)).strftime("%H:%M")
 
-    text = row_prefix + _escape(when, mode)
+    text = row_prefix + escape_text(when)
     visible = row_prefix + when
     if checklist_link:
         name = _text(obs["userDisplayName"], compact)
-        label = _escape(name, mode)
+        label = escape_text(name)
         url = CHECKLIST_BASE_URL + sub_id
-        if mode == "HTML":
-            text += f'{separator}<a href="{url}">{label}</a>'
-        else:
+        if discord:
             text += f"{separator}[{label}]({url})"
+        else:
+            text += f'{separator}<a href="{url}">{label}</a>'
         visible += separator + name
     suffix = separator + media_emoji
-    photo = obs.get("hasPhoto", obs["hasRichMedia"])
-    if photo:
-        text += suffix
-        visible += suffix
-    line = _line(mode, text.rstrip(), visible.rstrip())
-    if track_photos and not photo and checklist_link and obs.get("speciesCode") and "hasPhoto" in obs:
+    text, visible = text.rstrip(), visible.rstrip()
+    if obs.get("hasPhoto"):
+        return _line(discord, text + suffix, visible + suffix)
+    line = _line(discord, text, visible)
+    if checklist_link and obs.get("speciesCode"):
         slot = PhotoSlot(sub_id, obs["speciesCode"], suffix)
         return Line(line.text, line.size + _length(suffix), slot)
     return line
@@ -140,7 +118,7 @@ def _split_comment(comment, budget):
     markup_size = _comment_line("").size
     size = markup_size
     for character in comment:
-        escaped = _escape(character, "Discord")
+        escaped = _escape_discord(character)
         units = _length(escaped)
         if size + units > budget:
             yield _comment_line("".join(parts))
@@ -152,20 +130,20 @@ def _split_comment(comment, budget):
         yield _comment_line("".join(parts))
 
 
-def _species_blocks(alert, durations, mode, media_emoji, limit, track_photos):
-    title = _title(alert, mode)
+def _species_blocks(alert, discord, media_emoji, limit):
+    title = _title(alert, discord)
     locations = [_text(location) for location in alert["locations"]]
     location_summary = locations[0] if len(locations) == 1 else "Locations: " + ", ".join(locations)
     observations = alert["observations"]
     details = []
     for obs in observations:
-        comment = _text(obs.get("comment")).strip() if mode == "Discord" else ""
-        lines = [_observation(obs, durations, mode, media_emoji, track_photos=track_photos)]
+        comment = _text(obs.get("comment")).strip() if discord else ""
+        lines = [_observation(obs, discord, media_emoji)]
         if comment:
-            lines.append(_comment_line(_escape(comment, "Discord")))
+            lines.append(_comment_line(_escape_discord(comment)))
         details.append((lines, comment))
 
-    block = [title, _location(location_summary, mode)]
+    block = [title, _location(location_summary, discord)]
     for lines, _ in details:
         block.extend(lines)
     if _lines_size(block) <= limit:
@@ -173,11 +151,11 @@ def _species_blocks(alert, durations, mode, media_emoji, limit, track_photos):
         return
 
     # Use each observation's location when the full species block cannot fit.
-    compact_title = _title(alert, mode, compact=True)
+    compact_title = _title(alert, discord, compact=True)
     block = [title]
     size = title.size
     for obs, (lines, comment) in zip(observations, details):
-        location = _location(_text(obs["locName"]), mode)
+        location = _location(_text(obs["locName"]), discord)
         entry = [location, *lines]
         added = _lines_size(entry) + 1
         if size + added > limit and len(block) > 1:
@@ -185,10 +163,8 @@ def _species_blocks(alert, durations, mode, media_emoji, limit, track_photos):
             block = [title]
             size = title.size
         if size + added > limit:
-            location = _location(_text(obs["locName"], compact=True), mode)
-            detail = _observation(
-                obs, durations, mode, media_emoji, compact=True, track_photos=track_photos
-            )
+            location = _location(_text(obs["locName"], compact=True), discord)
+            detail = _observation(obs, discord, media_emoji, compact=True)
             compact_block = [compact_title, location, detail]
             if comment:
                 budget = limit - _lines_size(compact_block) - 1
@@ -210,13 +186,13 @@ def _message_chunk(lines):
     )
 
 
-def render_message_chunks(species, durations, mode, *, media_emoji=CAMERA_EMOJI, track_photos=False):
-    limit = 2000 if mode == "Discord" else 4096
+def render_message_chunks(species, *, discord=False, media_emoji=CAMERA_EMOJI):
+    limit = 2000 if discord else 4096
     chunks = []
     lines = []
     size = 0
     for alert in species:
-        for block in _species_blocks(alert, durations, mode, media_emoji, limit, track_photos):
+        for block in _species_blocks(alert, discord, media_emoji, limit):
             block_size = _lines_size(block)
             if lines and size + 2 + block_size > limit:
                 chunks.append(_message_chunk(lines))
@@ -230,10 +206,3 @@ def render_message_chunks(species, durations, mode, *, media_emoji=CAMERA_EMOJI,
     if lines:
         chunks.append(_message_chunk(lines))
     return chunks
-
-
-def render_chunks(species, durations, mode, *, media_emoji=CAMERA_EMOJI):
-    return [
-        chunk.text
-        for chunk in render_message_chunks(species, durations, mode, media_emoji=media_emoji)
-    ]

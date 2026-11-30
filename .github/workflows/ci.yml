@@ -24,4 +24,4 @@ jobs:
       - name: Install locked dependencies
         run: uv sync --locked
       - name: Run offline tests
-        run: uv run --no-sync python -m pytest -q -m 'not network'
+        run: uv run --no-sync python -m pytest -q

@@ -27,10 +27,9 @@ logger = logging.getLogger(__name__)
 
 class Destination(NamedTuple):
     target_id: str
-    render: Callable[[dict], list[dict]]
+    render: Callable
     send: Callable[[dict], str]
     edit: Callable[[str, dict, dict], None]
-    render_delivery: Callable
 
 
 def configured_destinations():
@@ -40,10 +39,9 @@ def configured_destinations():
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
     if token and chat_id:
         destinations["telegram"] = Destination(
-            chat_id, telegram_notifier.render_payloads,
+            chat_id, telegram_notifier.render,
             partial(telegram_notifier.send_message, token, chat_id),
             partial(telegram_notifier.edit_message, token, chat_id),
-            telegram_notifier.render_delivery,
         )
     elif token or chat_id:
         errors.append("Set both TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID")
@@ -57,10 +55,9 @@ def configured_destinations():
             togger_emoji = os.getenv("DISCORD_TOGGER_EMOJI", "")
             destinations["discord"] = Destination(
                 target_id,
-                partial(discord_notifier.render_payloads, togger_emoji=togger_emoji),
+                partial(discord_notifier.render, togger_emoji=togger_emoji),
                 partial(discord_notifier.send_message, url),
                 partial(discord_notifier.edit_message, url),
-                partial(discord_notifier.render_delivery, togger_emoji=togger_emoji),
             )
     if not destinations:
         errors.append("Configure at least one delivery destination")
@@ -75,7 +72,7 @@ def _prepare_chunks(db, job, destination, checklist_api_key):
             batch_observations(db, batch_id), checklist_api_key=checklist_api_key
         )
         save_prepared(db, batch_id, prepared)
-    save_payloads(db, job["id"], destination.render_delivery(prepared))
+    save_payloads(db, job["id"], destination.render(prepared))
 
 
 def drain(db, destinations, *, api_key=None):

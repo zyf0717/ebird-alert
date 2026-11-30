@@ -17,23 +17,13 @@ def webhook_id(url):
     return match[1] if match else None
 
 
-def render_delivery(prepared, *, togger_emoji="", track_photos=True):
+def render(species, *, togger_emoji=""):
     togger_emoji = togger_emoji.strip()
     media_emoji = togger_emoji if _TOGGER_EMOJI.fullmatch(togger_emoji) else CAMERA_EMOJI
-    chunks = render_message_chunks(
-        prepared["species"], prepared["durations"], "Discord",
-        media_emoji=media_emoji, track_photos=track_photos,
-    )
+    chunks = render_message_chunks(species, discord=True, media_emoji=media_emoji)
     return [
         ({"content": chunk.text, "allowed_mentions": {"parse": []}, "flags": 4}, chunk.slots)
         for chunk in chunks
-    ]
-
-
-def render_payloads(prepared, *, togger_emoji=""):
-    return [
-        payload
-        for payload, _ in render_delivery(prepared, togger_emoji=togger_emoji, track_photos=False)
     ]
 
 

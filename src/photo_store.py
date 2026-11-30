@@ -3,7 +3,7 @@
 import json
 from itertools import groupby
 
-from .fetch_duration import CHECKLIST_ID
+from .fetch_checklists import CHECKLIST_ID
 
 PHOTO_SCHEMA = """
     CREATE TABLE IF NOT EXISTS photo_watch (
@@ -106,13 +106,13 @@ def record_lookup_results(db, results):
         """, results)
 
 
-def record_initial_photos(db, prepared):
+def record_initial_photos(db, species):
     db.executemany("""
         UPDATE photo_watch SET found = 1, queued_at = NULL WHERE subId = ? AND speciesCode = ?
     """, (
         (obs["subId"], obs["speciesCode"])
-        for species in prepared["species"]
-        for obs in species["observations"]
+        for alert in species
+        for obs in alert["observations"]
         if obs.get("hasPhoto")
     ))
 
