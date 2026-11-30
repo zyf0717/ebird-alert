@@ -17,4 +17,3 @@ The optional `python -m pytest -m network` suite reads live eBird checklist page
 - Update [setup](docs/setup.md) or [operations](docs/operations.md) when changing configuration, commands, or recovery.
 - Keep real credentials, databases, and logs out of commits.
 - Use Conventional Commits, such as `feat: add Discord delivery` or `docs: document failed delivery recovery`.
-- In the pull request, describe the behavior change and list the checks you ran.
