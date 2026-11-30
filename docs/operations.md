@@ -1,4 +1,4 @@
-# Operations
+# eBird Alerts operations
 
 ## Discord smoke test
 

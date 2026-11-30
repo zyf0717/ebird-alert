@@ -1,4 +1,4 @@
-# Setup
+# eBird Alerts setup
 
 Create the uv environment from the [quick start](../README.md#quick-start). Run the application from the repository root so its relative paths resolve to the correct `data/` directory.
 
