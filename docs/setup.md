@@ -1,6 +1,6 @@
 # Setup
 
-Create and activate the Conda environment from the [quick start](../README.md#quick-start). Run the application from the repository root so its relative paths resolve to the correct `data/` directory.
+Create the uv environment from the [quick start](../README.md#quick-start). Run the application from the repository root so its relative paths resolve to the correct `data/` directory.
 
 ## Credentials and destinations
 
@@ -30,12 +30,12 @@ Use the [synthetic smoke test](operations.md#discord-smoke-test) to verify a tes
 
 ## Schedule with cron
 
-From the repository root, run `python -m src.main` for one cycle. Running it with configured credentials can send real alerts. The application writes both to stdout and to `data/ebird_alerts.log`.
+From the repository root, run `uv run --locked --no-dev python -m src.main` for one cycle. Running it with configured credentials can send real alerts. The application writes both to stdout and to `data/ebird_alerts.log`.
 
-For cron, use an absolute path to the checkout and Conda executable. This example runs every 15 minutes.
+For a standalone checkout, run `uv sync --locked --no-dev` once and point cron at the environment’s Python. This example runs every 15 minutes. For managed production, use the [production launcher](operations.md#install-the-production-launcher).
 
 ```cron
-*/15 * * * * cd /path/to/ebird-alert && /path/to/conda run --no-capture-output -n ebird-alert python -m src.main
+*/15 * * * * cd /path/to/ebird-alert && .venv/bin/python -m src.main
 ```
 
 To enable frequency-based sorting, place a CSV at `data/species_rarity.csv` with `species` and `frequency` columns. Lower frequencies sort first. Species missing from the CSV are treated as having frequency zero.

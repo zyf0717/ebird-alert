@@ -5,7 +5,7 @@
 Create a webhook in a test channel. Put its URL in a dedicated file at `data/discord-smoke.env` as `DISCORD_WEBHOOK_URL`. Create the `data/` directory first if this is a fresh checkout.
 
 ```sh
-python -m src.test_discord data/discord-smoke.env
+uv run --locked --no-dev python -m src.test_discord data/discord-smoke.env
 ```
 
 The command posts one synthetic message, headed **eBird Alert delivery test**, and prints the message ID confirmed by Discord. Check the channel for the message.
@@ -22,29 +22,30 @@ The SQLite upgrade adds delivery tables alongside the existing sightings. Histor
 
 GitHub Actions runs the offline test suite on pull requests and on pushes to `main`. On the production host, a separate cron job checks the current `main` commit every five minutes and promotes it after that exact push passes CI. The host reads public GitHub data over HTTPS using its existing outbound network access.
 
-The deployment command fast-forwards the production checkout in place. The alert job and deployer share a lock, so deployment waits for a gap between alert runs. The production `.env` and `data/` carry forward. Conda environments live under `data/environments/` and are selected by the contents of `requirements.yml`. A dependency change builds a new environment before the checkout advances.
+The deployment command fast-forwards the production checkout in place. The alert job and deployer share a lock, so deployment waits for a gap between alert runs. The production `.env` and `data/` carry forward. The launcher selects a virtual environment under `data/environments/` using the contents of `pyproject.toml` and `uv.lock`. It runs `uv sync --locked --no-dev` before advancing the checkout. The alert job invokes the prepared environment’s Python directly.
 
 ### Install the production launcher
 
-Run these commands from a checkout that contains `scripts/production.py`. Adjust the paths for the target host. The existing production Conda environment is the source for the first dedicated environment.
+Install uv and Python 3.12 on the production host. Run these commands for a production checkout that already contains `pyproject.toml` and `uv.lock`. Adjust the interpreter and executable paths for the host.
 
 ```sh
 prod="$HOME/services/ebird-alert"
-conda_exe="$HOME/miniconda3/bin/conda"
+uv_exe="$(command -v uv)"
 install -d -m 700 "$prod/data"
-install -m 700 scripts/production.py "$prod/data/production.py"
-/usr/bin/python3 "$prod/data/production.py" --conda "$conda_exe" \
-  bootstrap "$HOME/miniconda3/envs/ebird-alert"
+/usr/bin/python3 "$prod/scripts/production.py" bootstrap --uv "$uv_exe"
+install -m 700 "$prod/scripts/production.py" "$prod/data/production.py"
 ```
 
 Back up the current crontab, then route the five-minute alert entry through the launcher and add a deployment check two minutes later. Substitute absolute paths in cron.
 
 ```cron
-*/5 * * * * /usr/bin/python3 /path/to/ebird-alert/data/production.py --conda /path/to/conda run
-2-59/5 * * * * /usr/bin/python3 /path/to/ebird-alert/data/production.py --conda /path/to/conda deploy >> /path/to/ebird-alert/data/deploy.log 2>&1
+*/5 * * * * /usr/bin/python3 /path/to/ebird-alert/data/production.py run
+2-59/5 * * * * /usr/bin/python3 /path/to/ebird-alert/data/production.py deploy --uv /path/to/uv >> /path/to/ebird-alert/data/deploy.log 2>&1
 ```
 
-Check `data/deploy.log` for deployed SHAs and errors. Pending or failed CI, an unavailable GitHub API, or a failed environment build leaves the existing release active. To roll back, revert the faulty change on `main`. The revert follows the same CI and deployment process.
+Check `data/deploy.log` for deployed SHAs and errors. Pending or failed CI, an unavailable GitHub API, or a failed environment build leaves the existing release active. To roll back an application change, revert it on `main`. The revert follows the same CI and deployment process.
+
+For an existing launcher cutover, back up the crontab and installed launcher and record the current production commit. Pause both alert and deployment entries. Copy `scripts/production.py` from the passing `main` commit to a staging path, then run `/usr/bin/python3 /path/to/staged/production.py --root "$prod" deploy --uv "$uv_exe"`. Confirm the checkout advanced and the launcher was installed before enabling the cron entries above. Keep the previous environment until the first scheduled run succeeds so you can restore the saved checkout, launcher, and crontab if needed.
 
 ## Delivery and recovery
 
@@ -53,8 +54,8 @@ Each run fetches sightings and processes queued deliveries. The queue still runs
 Transient delivery failures retry in later cron runs. Permanent errors park the failed chunk. Fix the underlying issue before making a parked chunk eligible for retry.
 
 ```sh
-python -m src.recover_deliveries list
-python -m src.recover_deliveries retry 42 discord
+uv run --locked --no-dev python -m src.recover_deliveries list
+uv run --locked --no-dev python -m src.recover_deliveries retry 42 discord
 ```
 
 Replace `42` with a batch ID from the listing and choose `discord` or `telegram`. The next cron run processes the retry, preserving observation history and confirmed chunks. If a provider accepts a message but the confirmation is lost or the process exits before recording it, retrying can duplicate that chunk.

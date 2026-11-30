@@ -4,11 +4,10 @@ eBird Alert fetches notable sightings in Singapore and sends new observations to
 
 ## Quick start
 
-Install the Python 3.12 environment on a Unix-like host. Run these commands from the repository root.
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) on a Unix-like host. From the repository root, create the locked Python 3.12 environment and copy the example settings.
 
 ```sh
-conda env create -f requirements.yml
-conda activate ebird-alert
+uv sync --locked --no-dev
 cp -n .env.example .env
 ```
 
@@ -17,7 +16,7 @@ Set `EBIRD_API_KEY` and configure at least one destination in `.env`. Telegram r
 Run one fetch and delivery cycle with your configured destinations.
 
 ```sh
-python -m src.main
+uv run --locked --no-dev python -m src.main
 ```
 
 ## Documentation

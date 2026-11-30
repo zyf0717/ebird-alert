@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -19,7 +20,7 @@ UPSTREAM = "https://github.com/zyf0717/ebird-alert.git"
 WORKFLOW_RUNS = "https://api.github.com/repos/zyf0717/ebird-alert/actions/workflows/ci.yml/runs"
 MAIN = "refs/heads/main"
 ORIGIN_MAIN = "refs/remotes/origin/main"
-MANIFEST = "requirements.yml"
+ENV_FILES = ("pyproject.toml", "uv.lock")
 LAUNCHER = Path("scripts/production.py")
 logger = logging.getLogger(__name__)
 
@@ -74,12 +75,12 @@ def ci_passed(sha):
     )
 
 
-def environment_path(root, manifest):
-    return root / "data" / "environments" / hashlib.sha256(manifest).hexdigest()
+def environment_path(root, files):
+    return root / "data" / "environments" / hashlib.sha256(b"\0".join(files)).hexdigest()
 
 
-def ensure_environment(root, conda, manifest, source=None):
-    prefix = environment_path(root, manifest)
+def ensure_environment(root, uv, files):
+    prefix = environment_path(root, files)
     ready = prefix / ".ebird-ready"
     if ready.is_file():
         return
@@ -88,18 +89,15 @@ def ensure_environment(root, conda, manifest, source=None):
         shutil.rmtree(prefix)
     prefix.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=root / "data") as scratch:
-        candidate = Path(scratch) / MANIFEST
-        candidate.write_bytes(manifest)
-        if source is None:
-            args = ["env", "create", "--file", str(candidate)]
-        else:
-            args = ["create", "--clone", str(source), "--offline"]
+        for name, content in zip(ENV_FILES, files, strict=True):
+            (Path(scratch) / name).write_bytes(content)
         subprocess.run(
-            [conda, *args, "--yes", "--prefix", str(prefix)], check=True, timeout=1200
+            [uv, "sync", "--locked", "--no-dev", "--python", sys.executable,
+             "--no-python-downloads", "--project", scratch],
+            env={**os.environ, "UV_PROJECT_ENVIRONMENT": str(prefix)},
+            check=True, timeout=1200,
         )
-    subprocess.run(
-        [conda, "run", "--prefix", str(prefix), "python", "--version"], check=True, timeout=30
-    )
+    subprocess.run([prefix / "bin/python", "-c", "import sqlite3"], check=True, timeout=30)
     ready.touch()
 
 
@@ -117,7 +115,7 @@ def install_launcher(root, source):
             temporary.unlink(missing_ok=True)
 
 
-def deploy(root, conda):
+def deploy(root, uv):
     state = root / "data"
     with lock(state / "deploy.lock") as deploying:
         if not deploying:
@@ -138,8 +136,8 @@ def deploy(root, conda):
 
         source = git(root, "show", f"{candidate}:{LAUNCHER}")
         compile(source, str(LAUNCHER), "exec")
-        manifest = git(root, "show", f"{candidate}:{MANIFEST}")
-        ensure_environment(root, conda, manifest)
+        files = tuple(git(root, "show", f"{candidate}:{name}") for name in ENV_FILES)
+        ensure_environment(root, uv, files)
         with lock(state / "alert-run.lock") as idle:
             if not idle:
                 logger.info("Alert run in progress. Deployment will retry")
@@ -156,42 +154,39 @@ def deploy(root, conda):
             logger.info("Deployed %s (previous %s)", candidate, current)
 
 
-def run_alerts(root, conda):
+def run_alerts(root):
     with lock(root / "data" / "alert-run.lock") as idle:
         if not idle:
             logger.info("An alert run or deployment holds the lock")
             return 0
-        prefix = environment_path(root, (root / MANIFEST).read_bytes())
+        prefix = environment_path(root, tuple((root / name).read_bytes() for name in ENV_FILES))
         if not (prefix / ".ebird-ready").is_file():
             raise RuntimeError(f"Production environment is missing or incomplete: {prefix}")
-        return subprocess.run(
-            [conda, "run", "--no-capture-output", "--prefix", str(prefix), "python", "-m", "src.main"],
-            cwd=root,
-        ).returncode
+        return subprocess.run([prefix / "bin/python", "-m", "src.main"], cwd=root).returncode
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--conda", required=True, help="Absolute path to the conda executable")
+    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1],
+                        help="Production checkout when running a staged launcher")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("run")
-    commands.add_parser("deploy")
-    bootstrap = commands.add_parser("bootstrap")
-    bootstrap.add_argument("source", type=Path, help="Existing Conda environment to clone")
+    for command in ("deploy", "bootstrap"):
+        commands.add_parser(command).add_argument("--uv", required=True, help="Absolute path to uv")
     args = parser.parse_args(argv)
-    root = Path(__file__).resolve().parents[1]
+    root = args.root.resolve()
     (root / "data").mkdir(mode=0o700, exist_ok=True)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
     try:
         if args.command == "run":
-            return run_alerts(root, args.conda)
+            return run_alerts(root)
         if args.command == "deploy":
-            deploy(root, args.conda)
+            deploy(root, args.uv)
         else:
             with lock(root / "data" / "deploy.lock") as idle:
                 if not idle:
                     raise RuntimeError("A deployment is already in progress")
-                ensure_environment(root, args.conda, (root / MANIFEST).read_bytes(), args.source)
+                ensure_environment(root, args.uv, tuple((root / name).read_bytes() for name in ENV_FILES))
     except (OSError, RuntimeError, SyntaxError, ValueError, KeyError, subprocess.SubprocessError) as error:
         logger.error("%s failed: %s", args.command, error)
         return 1
