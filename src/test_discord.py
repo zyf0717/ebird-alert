@@ -21,7 +21,7 @@ def main(argv=None):
         return 1
     try:
         message_id = send_message(url, {
-            "content": "**eBird Alert delivery test**\nThis is a synthetic message.",
+            "content": "**eBird Alerts delivery test**\nThis is a synthetic message.",
             "allowed_mentions": {"parse": []},
             "flags": 4,
         })

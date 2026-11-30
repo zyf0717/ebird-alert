@@ -1,6 +1,6 @@
-# eBird Alert
+# eBird Alerts
 
-eBird Alert fetches notable sightings in Singapore and sends new observations to Telegram, Discord, or both. Alerts are grouped by species and ordered by rarity. SQLite deduplicates sightings and tracks delivery progress for each destination.
+eBird Alerts fetches notable sightings in Singapore and sends new observations to Telegram, Discord, or both. Alerts are grouped by species and ordered by rarity. SQLite deduplicates sightings and tracks delivery progress for each destination.
 
 ## Quick start
 
