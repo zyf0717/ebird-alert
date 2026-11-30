@@ -1,0 +1,160 @@
+"""Render sighting batches into independently valid message chunks."""
+
+import re
+from datetime import datetime
+from html import escape
+from typing import NamedTuple
+
+from .fetch_duration import CHECKLIST_BASE_URL, CHECKLIST_ID, parse_iso_duration
+
+CAMERA_EMOJI = "📷"
+
+_DISCORD_MARKDOWN = re.compile(r"([\\`*_~|\[\]()<>#!])")
+_TELEGRAM_MARKDOWN = re.compile(r"[\\`*_\[\]]")
+
+
+class Line(NamedTuple):
+    text: str
+    size: int
+
+
+def _length(text):
+    # Counting UTF-16 units also fits limits for messages containing emoji.
+    return len(text.encode("utf-16-le")) // 2
+
+
+def _text(value, compact=False):
+    text = " ".join((value or "").splitlines())
+    return text[:95] + "…" if compact and len(text) > 96 else text
+
+
+def _lines_size(lines):
+    return sum(line.size for line in lines) + len(lines) - 1
+
+
+def telegram_parse_mode(species):
+    """Use legacy Markdown for existing output and HTML for metacharacters."""
+    for alert in species:
+        values = [alert["comName"], *alert["locations"]]
+        for obs in alert["observations"]:
+            values.extend((obs["obsDt"], obs["userDisplayName"]))
+        if any(_TELEGRAM_MARKDOWN.search(value or "") for value in values):
+            return "HTML"
+    return "Markdown"
+
+
+def _escape(text, mode):
+    if mode == "Discord":
+        return _DISCORD_MARKDOWN.sub(r"\\\1", text)
+    if mode == "HTML":
+        return escape(text)
+    return text
+
+
+def _line(mode, text, visible):
+    return Line(text, _length(text if mode == "Discord" else visible))
+
+
+def _title(alert, mode, compact=False):
+    name = _text(alert["comName"], compact)
+    escaped = _escape(name, mode)
+    if mode == "Discord":
+        bold = f"**{escaped}**"
+    elif mode == "HTML":
+        bold = f"<b>{escaped}</b>"
+    else:
+        bold = f"*{escaped}*"
+
+    counts = [obs["howMany"] for obs in alert["observations"] if obs["howMany"] is not None]
+    count = ""
+    if counts and max(counts) > 1:
+        lo, hi = min(counts), max(counts)
+        count = f" ({lo}–{hi})" if lo != hi else f" ({lo})"
+    return _line(mode, f"🐦 {bold}{count}", f"🐦 {name}{count}")
+
+
+def _location(text, mode):
+    return _line(mode, f"📍 {_escape(text, mode)}", f"📍 {text}")
+
+
+def _observation(obs, durations, mode, media_emoji, compact=False):
+    sub_id = obs["subId"]
+    when = _text(obs["obsDt"], compact)
+    try:
+        start = datetime.strptime(when, "%Y-%m-%d %H:%M")
+    except ValueError:
+        pass
+    else:
+        when = start.strftime("%b %-d | %H:%M")
+        duration = durations.get(sub_id)
+        elapsed = parse_iso_duration(duration) if duration else None
+        if elapsed is not None:
+            when += "–" + (start + elapsed).strftime("%H:%M")
+
+    text = f"📅 {_escape(when, mode)}"
+    visible = f"📅 {when}"
+    if CHECKLIST_ID.fullmatch(sub_id or ""):
+        name = _text(obs["userDisplayName"], compact)
+        label = _escape(name, mode)
+        url = CHECKLIST_BASE_URL + sub_id
+        if mode == "HTML":
+            text += f' | <a href="{url}">{label}</a>'
+        else:
+            text += f" | [{label}]({url})"
+        visible += f" | {name}"
+    if obs["hasRichMedia"]:
+        text += f" | {media_emoji}"
+        visible += f" | {media_emoji}"
+    return _line(mode, text.rstrip(), visible.rstrip())
+
+
+def _species_blocks(alert, durations, mode, media_emoji, limit):
+    title = _title(alert, mode)
+    locations = [_text(location) for location in alert["locations"]]
+    location_summary = locations[0] if len(locations) == 1 else "Locations: " + ", ".join(locations)
+    observations = alert["observations"]
+    details = [_observation(obs, durations, mode, media_emoji) for obs in observations]
+    block = [title, _location(location_summary, mode), *details]
+    if _lines_size(block) <= limit:
+        yield block
+        return
+
+    # Use each observation's location when the full species block cannot fit.
+    compact_title = _title(alert, mode, compact=True)
+    block = [title]
+    size = title.size
+    for obs, detail in zip(observations, details):
+        location = _location(_text(obs["locName"]), mode)
+        added = location.size + detail.size + 2
+        if size + added > limit and len(block) > 1:
+            yield block
+            block = [title]
+            size = title.size
+        if size + added > limit:
+            location = _location(_text(obs["locName"], compact=True), mode)
+            detail = _observation(obs, durations, mode, media_emoji, compact=True)
+            yield [compact_title, location, detail]
+        else:
+            block.extend((location, detail))
+            size += added
+    if len(block) > 1:
+        yield block
+
+
+def render_chunks(species, durations, mode, *, media_emoji=CAMERA_EMOJI):
+    limit = 2000 if mode == "Discord" else 4096
+    chunks = []
+    blocks = []
+    size = 0
+    for alert in species:
+        for block in _species_blocks(alert, durations, mode, media_emoji, limit):
+            block_size = _lines_size(block)
+            if blocks and size + 2 + block_size > limit:
+                chunks.append("\n\n".join(blocks))
+                blocks = []
+                size = 0
+            size += block_size + (2 if blocks else 0)
+            blocks.append("\n".join(line.text for line in block))
+    if blocks:
+        chunks.append("\n\n".join(blocks))
+    return chunks
