@@ -64,9 +64,8 @@ def cron(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "load_dotenv", lambda: None)
     fetch = Mock(return_value=[sighting()])
     monkeypatch.setattr(main, "fetch_notable_sightings", fetch)
-    durations = AsyncMock(return_value={"S1": None})
-    monkeypatch.setattr("src.alert_processing.fetch_durations_async", durations)
-    monkeypatch.setattr("src.alert_processing.fetch_checklists_async", AsyncMock(return_value={}))
+    checklists = AsyncMock(return_value={})
+    monkeypatch.setattr("src.alert_processing.fetch_checklists_async", checklists)
     monkeypatch.setattr("src.photo_updates.fetch_checklists_async", AsyncMock(return_value={}))
     post = Mock(side_effect=AssertionError("Unexpected delivery request"))
     monkeypatch.setattr("src.delivery_http.requests.post", post)
@@ -74,7 +73,7 @@ def cron(tmp_path, monkeypatch):
     now = Mock(return_value=1000)
     monkeypatch.setattr("src.delivery.time", Mock(time=now))
     monkeypatch.setattr("src.photo_updates.time", Mock(time=now))
-    return db_path, fetch, durations, post, now
+    return db_path, fetch, checklists, post, now
 
 
 def test_ingest_and_enqueue_roll_back_together(tmp_path):
@@ -107,7 +106,7 @@ def test_upgrade_preserves_history_and_enqueues_new_sightings_once(tmp_path):
 
 @pytest.mark.parametrize("failed", ["discord", "telegram"])
 def test_partial_failure_retries_only_failed_destination_during_ebird_outage(cron, failed, caplog):
-    path, fetch, durations, post, now = cron
+    path, fetch, checklists, post, now = cron
     post.side_effect = [
         requests.Timeout(BOT_TOKEN) if failed == "telegram" else confirmed("telegram", 1),
         requests.Timeout(WEBHOOK) if failed == "discord" else confirmed("discord", 2),
@@ -125,7 +124,7 @@ def test_partial_failure_retries_only_failed_destination_during_ebird_outage(cro
     url = post.call_args.args[0]
     assert (url == WEBHOOK) == (failed == "discord")
     assert all(row["message_id"] for row in chunk_rows(path))
-    durations.assert_awaited_once_with(["S1"])
+    checklists.assert_awaited_once_with(["S1"], "ebird-test-secret")
     assert BOT_TOKEN not in caplog.text and WEBHOOK not in caplog.text
 
 
@@ -136,7 +135,7 @@ def test_partial_failure_retries_only_failed_destination_during_ebird_outage(cro
 def test_multi_chunk_restart_honors_retry_after_and_keeps_confirmations(
     cron, rate_limit_response, retry_at
 ):
-    path, fetch, durations, post, now = cron
+    path, fetch, checklists, post, now = cron
     # All sightings fit Telegram, but each species consumes its own Discord chunk.
     first = sighting(species="First", location="A" * 1600)
     second = sighting(code="different", species="Second", location="B" * 1600)
@@ -156,7 +155,7 @@ def test_multi_chunk_restart_honors_retry_after_and_keeps_confirmations(
     assert recover(["--db", str(path), "retry", "1", "discord"]) == 1
     with delivery_database(path) as db:
         prepared = json.loads(db.execute("SELECT prepared FROM delivery_batches").fetchone()[0])
-        assert prepared["durations"] == {"S1": None}
+        assert all(alert["observations"][0]["durationMinutes"] is None for alert in prepared["species"])
 
     post.reset_mock(side_effect=True)
     post.return_value = confirmed("discord", 3)
@@ -169,7 +168,7 @@ def test_multi_chunk_restart_honors_retry_after_and_keeps_confirmations(
     assert main.run(path) == 0
     post.assert_called_once_with(WEBHOOK, **failed_payload)
     assert [row["attempts"] for row in chunk_rows(path)] == [1, 2, 1]
-    durations.assert_awaited_once_with(["S1"])
+    checklists.assert_awaited_once_with(["S1"], "ebird-test-secret")
 
 
 def test_parked_job_recovery_preserves_successful_destination(cron, capsys, caplog):
@@ -269,7 +268,7 @@ def test_overlapping_cron_run_skips_fetch_and_delivery(cron):
 
 
 def test_consolidated_comments_attach_to_matching_observations_in_discord(cron, monkeypatch):
-    path, fetch, durations, post, _ = cron
+    path, fetch, _, post, _ = cron
     fetch.return_value = [
         {**sighting(), "obsId": "O1", "hasComments": False},
         {**sighting("S2"), "obsId": "O2", "hasComments": False},
@@ -296,7 +295,6 @@ def test_consolidated_comments_attach_to_matching_observations_in_discord(cron, 
 
     assert main.run(path) == 0
     checklists.assert_awaited_once_with(["S1", "S2"], "ebird-test-secret")
-    durations.assert_not_awaited()
     telegram, discord = [call.kwargs["json"] for call in post.call_args_list]
     assert "First observation" not in telegram["text"]
     assert "Second observation" not in telegram["text"]
@@ -307,6 +305,7 @@ def test_consolidated_comments_attach_to_matching_observations_in_discord(cron, 
     assert "07:02–08:39" in lines[first - 1]
     assert "S1)" in lines[first - 1]
     second = next(index for index, line in enumerate(lines) if "S2)" in line)
+    assert "07:02–" not in lines[second]
     assert lines[second + 1] == "> *Second observation*"
 
 
@@ -362,15 +361,16 @@ def test_photo_transition_edits_exact_sighting_on_both_destinations(cron, monkey
     patch.assert_called_once()
     assert patch.call_args.args[0] == f"{WEBHOOK}/messages/20"
 
-    original_link = "[Alice](https://ebird.org/checklist/S1)"
+    telegram_link = '<a href="https://ebird.org/checklist/S1">Alice</a>'
+    discord_link = "[Alice](https://ebird.org/checklist/S1)"
     assert edited_telegram == {
         "chat_id": "-1001", "message_id": 10, "parse_mode": telegram["parse_mode"],
-        "text": telegram["text"].replace(original_link, original_link + " | 📷"),
+        "text": telegram["text"].replace(telegram_link, telegram_link + " | 📷"),
         "link_preview_options": {"is_disabled": True},
     }
     assert edited_discord == {
         **discord,
-        "content": discord["content"].replace(original_link, original_link + f" · {emoji}"),
+        "content": discord["content"].replace(discord_link, discord_link + f" · {emoji}"),
     }
     with delivery_database(path) as db:
         saved = {

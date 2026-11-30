@@ -99,7 +99,7 @@ def batch_observations(db, batch_id):
         dict(row)
         for row in db.execute("""
             SELECT a.comName, a.locName, a.obsDt, a.howMany,
-                   a.subId, a.speciesCode, a.obsId, a.hasRichMedia, a.userDisplayName
+                   a.subId, a.speciesCode, a.obsId, a.userDisplayName
             FROM delivery_observations o JOIN alerts a USING (subId, speciesCode)
             WHERE o.batch_id = ? ORDER BY o.position
         """, (batch_id,))
@@ -110,7 +110,7 @@ def get_prepared(db, batch_id):
     prepared = db.execute(
         "SELECT prepared FROM delivery_batches WHERE id = ?", (batch_id,)
     ).fetchone()["prepared"]
-    return json.loads(prepared) if prepared is not None else None
+    return json.loads(prepared)["species"] if prepared is not None else None
 
 
 def save_prepared(db, batch_id, prepared):
@@ -118,7 +118,7 @@ def save_prepared(db, batch_id, prepared):
         record_initial_photos(db, prepared)
         db.execute(
             "UPDATE delivery_batches SET prepared = ? WHERE id = ?",
-            (json.dumps(prepared), batch_id),
+            (json.dumps({"species": prepared}), batch_id),
         )
 
 

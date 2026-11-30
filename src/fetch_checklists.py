@@ -1,11 +1,14 @@
-"""Fetch observation comments and effort from the eBird checklist API."""
+"""Fetch observations, media counts, and effort from the eBird checklist API."""
 
 import asyncio
 import logging
+import re
 
 import aiohttp
 
 logger = logging.getLogger(__name__)
+CHECKLIST_BASE_URL = "https://ebird.org/checklist/"
+CHECKLIST_ID = re.compile(r"S[0-9]{1,32}")
 CHECKLIST_API = "https://api.ebird.org/v2/product/checklist/view"
 _BATCH_TIMEOUT = 20
 

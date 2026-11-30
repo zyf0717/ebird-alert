@@ -8,16 +8,8 @@ import sys
 
 from dotenv import load_dotenv
 
-if __package__:
-    from .delivery_http import DeliveryError
-    from .telegram_notifier import send_message
-else:
-    # Preserve the existing direct-script entry point.
-    from pathlib import Path
-
-    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-    from src.delivery_http import DeliveryError
-    from src.telegram_notifier import send_message
+from .delivery_http import DeliveryError
+from .telegram_notifier import send_message
 
 # Load environment variables from .env file
 load_dotenv()
@@ -41,7 +33,7 @@ def send_test_message(chat_id: str, message: str) -> bool:
         return False
 
     try:
-        message_id = send_message(bot_token, chat_id, {"text": message, "parse_mode": "Markdown"})
+        message_id = send_message(bot_token, chat_id, {"text": message, "parse_mode": "HTML"})
     except DeliveryError as error:
         print(f"Telegram delivery failed: {error}", file=sys.stderr)
         return False
@@ -56,15 +48,15 @@ if __name__ == "__main__":
         print("❌ Error: TELEGRAM_CHAT_ID not found")
         print("\nUsage:")
         print("  1. Add TELEGRAM_CHAT_ID to your .env file, or")
-        print("  2. Run: python test_bot.py <chat_id>")
+        print("  2. Run: python -m src.test_bot <chat_id>")
         print("\nExample:")
-        print("  python test_bot.py @mychannel")
-        print("  python test_bot.py -1001234567890")
+        print("  python -m src.test_bot @mychannel")
+        print("  python -m src.test_bot -1001234567890")
         sys.exit(1)
 
     # Send test message
     test_message = (
-        "🧪 *Test Message*\n\nThis is a test message from the eBird Alert bot."
+        "🧪 <b>Test Message</b>\n\nThis is a test message from the eBird Alert bot."
     )
     success = send_test_message(chat_id, test_message)
 
