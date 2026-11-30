@@ -6,6 +6,8 @@ import sqlite3
 from contextlib import closing, contextmanager
 from pathlib import Path
 
+from .photo_store import PHOTO_SCHEMA, record_initial_photos, save_slots, watch_sightings
+
 DB_PATH = Path("data/ebird_alerts.db")
 
 
@@ -65,11 +67,12 @@ def initialize_schema(db):
             message_id TEXT,
             PRIMARY KEY (job_id, position)
         );
-    """)
+    """ + PHOTO_SCHEMA)
 
 
 def enqueue(db, observations, destinations):
     """Create a batch inside the caller's observation transaction."""
+    watch_sightings(db, observations)
     batch_id = db.execute("INSERT INTO delivery_batches DEFAULT VALUES").lastrowid
     db.executemany(
         "INSERT INTO delivery_observations VALUES (?, ?, ?, ?)",
@@ -112,18 +115,21 @@ def get_prepared(db, batch_id):
 
 def save_prepared(db, batch_id, prepared):
     with db:
+        record_initial_photos(db, prepared)
         db.execute(
             "UPDATE delivery_batches SET prepared = ? WHERE id = ?",
             (json.dumps(prepared), batch_id),
         )
 
 
-def save_payloads(db, job_id, payloads):
+def save_payloads(db, job_id, messages):
     with db:
-        db.executemany(
-            "INSERT INTO delivery_chunks (job_id, position, payload) VALUES (?, ?, ?)",
-            ((job_id, position, json.dumps(payload)) for position, payload in enumerate(payloads)),
-        )
+        for position, (payload, slots) in enumerate(messages):
+            db.execute(
+                "INSERT INTO delivery_chunks (job_id, position, payload) VALUES (?, ?, ?)",
+                (job_id, position, json.dumps(payload)),
+            )
+            save_slots(db, job_id, position, slots)
 
 
 def next_chunk(db, job_id):

@@ -1,0 +1,15 @@
+[project]
+name = "ebird-alert"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "aiohttp",
+    "beautifulsoup4",
+    "pandas",
+    "python-dotenv",
+    "requests",
+]
+
+[dependency-groups]
+dev = ["pytest", "pytest-asyncio"]
+notebook = ["ipykernel"]

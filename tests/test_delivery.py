@@ -67,11 +67,13 @@ def cron(tmp_path, monkeypatch):
     durations = AsyncMock(return_value={"S1": None})
     monkeypatch.setattr("src.alert_processing.fetch_durations_async", durations)
     monkeypatch.setattr("src.alert_processing.fetch_checklists_async", AsyncMock(return_value={}))
+    monkeypatch.setattr("src.photo_updates.fetch_checklists_async", AsyncMock(return_value={}))
     post = Mock(side_effect=AssertionError("Unexpected delivery request"))
     monkeypatch.setattr("src.delivery_http.requests.post", post)
     # Use a controllable clock for backoff without sleeps.
     now = Mock(return_value=1000)
     monkeypatch.setattr("src.delivery.time", Mock(time=now))
+    monkeypatch.setattr("src.photo_updates.time", Mock(time=now))
     return db_path, fetch, durations, post, now
 
 
@@ -99,6 +101,7 @@ def test_upgrade_preserves_history_and_enqueues_new_sightings_once(tmp_path):
     with delivery_database(path) as db:
         assert db.execute("SELECT COUNT(*) FROM alerts").fetchone()[0] == 2
         assert db.execute("SELECT subId FROM delivery_observations").fetchone()[0] == "S2"
+        assert [row[0] for row in db.execute("SELECT subId FROM photo_watch")] == ["S2"]
         assert db.execute("SELECT COUNT(*) FROM delivery_jobs").fetchone()[0] == 2
 
 
@@ -238,10 +241,15 @@ def test_single_destination_on_fresh_install(cron, monkeypatch, transport):
         monkeypatch.delenv("TELEGRAM_CHAT_ID")
     else:
         monkeypatch.delenv("DISCORD_WEBHOOK_URL")
+    details = AsyncMock(return_value={
+        "S1": {"obs": [{"speciesCode": "sthbul1", "mediaCounts": {"P": 2}}]},
+    })
+    monkeypatch.setattr("src.alert_processing.fetch_checklists_async", details)
     post.side_effect = None
     post.return_value = confirmed(transport, 1)
     assert main.run(path) == 0
     post.assert_called_once()
+    details.assert_awaited_once_with(["S1"], "ebird-test-secret")
     payload = post.call_args.kwargs["json"]
     if transport == "discord":
         assert payload["content"].endswith(f" · {custom_emoji}")
@@ -300,3 +308,227 @@ def test_consolidated_comments_attach_to_matching_observations_in_discord(cron, 
     assert "S1)" in lines[first - 1]
     second = next(index for index, line in enumerate(lines) if "S2)" in line)
     assert lines[second + 1] == "> *Second observation*"
+
+
+def test_photo_transition_edits_exact_sighting_on_both_destinations(cron, monkeypatch):
+    path, fetch, _, post, _ = cron
+    emoji = "<:togger:123456789012345678>"
+    monkeypatch.setenv("DISCORD_TOGGER_EMOJI", emoji)
+    alice = {**sighting(), "obsId": "O1", "hasRichMedia": False}
+    bob = {**sighting("S2"), "obsId": "O2", "userDisplayName": "Bob"}
+    other = {
+        **sighting(code="other", species="Other Bird"),
+        "obsId": "O3", "userDisplayName": "Charlie", "hasRichMedia": False,
+    }
+    fetch.return_value = [alice, bob, other]
+    initial = AsyncMock(return_value={
+        "S1": {"obs": [
+            {"speciesCode": "sthbul1", "obsId": "O1", "comments": "Field note"},
+            {"speciesCode": "other", "obsId": "O3"},
+        ]},
+        "S2": {"obs": [{"speciesCode": "sthbul1", "obsId": "O2", "mediaCounts": {"A": 1}}]},
+    })
+    monkeypatch.setattr("src.alert_processing.fetch_checklists_async", initial)
+    post.side_effect = [confirmed("telegram", 10), confirmed("discord", 20)]
+    assert main.run(path) == 0
+    telegram, discord = [call.kwargs["json"] for call in post.call_args_list]
+    assert "📷" not in telegram["text"] and emoji not in discord["content"]
+
+    late = AsyncMock(return_value={"S1": {"obs": [
+        {"speciesCode": "sthbul1", "obsId": "O1", "mediaCounts": {"P": 3}},
+        {"speciesCode": "other", "obsId": "O3", "mediaCounts": {"A": 2}},
+        {"speciesCode": "other", "obsId": "wrong", "mediaCounts": {"P": 1}},
+    ]}})
+    monkeypatch.setattr("src.photo_updates.fetch_checklists_async", late)
+    post.reset_mock()
+    fetch.return_value = [{**alice, "obsId": "different", "hasRichMedia": True}]
+    assert main.run(path) == 0
+    late.assert_not_awaited()
+    post.assert_not_called()
+
+    fetch.return_value = [{**alice, "hasRichMedia": True}, bob, {**other, "hasRichMedia": True}]
+    get = Mock(return_value=response(200, {"id": "20", "content": discord["content"]}))
+    patch = Mock(side_effect=lambda url, **kw: response(200, {"id": "20", **kw["json"]}))
+    monkeypatch.setattr("src.delivery_http.requests.get", get)
+    monkeypatch.setattr("src.delivery_http.requests.patch", patch)
+    post.side_effect = [confirmed("telegram", 10)]
+    assert main.run(path) == 0
+    late.assert_awaited_once_with(["S1"], "ebird-test-secret")
+    post.assert_called_once()
+    assert post.call_args.args[0].endswith("/editMessageText")
+    edited_telegram = post.call_args.kwargs["json"]
+    edited_discord = patch.call_args.kwargs["json"]
+    get.assert_called_once()
+    patch.assert_called_once()
+    assert patch.call_args.args[0] == f"{WEBHOOK}/messages/20"
+
+    original_link = "[Alice](https://ebird.org/checklist/S1)"
+    assert edited_telegram == {
+        "chat_id": "-1001", "message_id": 10, "parse_mode": telegram["parse_mode"],
+        "text": telegram["text"].replace(original_link, original_link + " | 📷"),
+        "link_preview_options": {"is_disabled": True},
+    }
+    assert edited_discord == {
+        **discord,
+        "content": discord["content"].replace(original_link, original_link + f" · {emoji}"),
+    }
+    with delivery_database(path) as db:
+        saved = {
+            row["message_id"]: json.loads(row["payload"])
+            for row in db.execute("SELECT message_id, payload FROM delivery_chunks")
+        }
+    assert saved["10"]["text"] == edited_telegram["text"]
+    assert saved["20"] == edited_discord
+    assert [(row["destination"], row["message_id"]) for row in chunk_rows(path)] == [
+        ("discord", "20"), ("telegram", "10"),
+    ]
+
+
+def test_photo_lookup_retries_three_times_and_rearms_on_a_new_transition(cron, monkeypatch):
+    path, fetch, _, post, _ = cron
+    unmarked = {**sighting(), "hasRichMedia": False}
+    marked = {**unmarked, "hasRichMedia": True}
+    fetch.return_value = [unmarked]
+    post.side_effect = [confirmed("telegram", 1), confirmed("discord", 2)]
+    assert main.run(path) == 0
+    post.reset_mock(side_effect=True)
+
+    late = AsyncMock(return_value={})
+    monkeypatch.setattr("src.photo_updates.fetch_checklists_async", late)
+    fetch.return_value = [marked]
+    assert main.run(path) == 0
+    fetch.return_value = []
+    assert main.run(path) == 0
+    fetch.return_value = [{**unmarked, "hasRichMedia": None}]
+    assert main.run(path) == 0
+    assert late.await_count == 3
+
+    fetch.return_value = [marked]
+    assert main.run(path) == 0
+    assert late.await_count == 3
+    fetch.return_value = [unmarked]
+    assert main.run(path) == 0
+    assert late.await_count == 3
+    fetch.return_value = [marked]
+    assert main.run(path) == 0
+    assert late.await_count == 4
+    post.assert_not_called()
+
+
+def test_photo_edit_rate_limit_and_already_applied_retry_leave_other_destination_complete(cron, monkeypatch):
+    path, fetch, _, post, now = cron
+    observation = {**sighting(), "hasRichMedia": False}
+    fetch.return_value = [observation]
+    post.side_effect = [confirmed("telegram", 10), confirmed("discord", 20)]
+    assert main.run(path) == 0
+    original = post.call_args.kwargs["json"]["content"]
+
+    late = AsyncMock(return_value={"S1": {"obs": [{"speciesCode": "sthbul1", "mediaCounts": {"P": 1}}]}})
+    monkeypatch.setattr("src.photo_updates.fetch_checklists_async", late)
+    patch = Mock(side_effect=lambda url, **kw: response(200, {"id": "20", **kw["json"]}))
+    monkeypatch.setattr("src.delivery_http.requests.get", Mock(
+        return_value=response(200, {"id": "20", "content": original})
+    ))
+    monkeypatch.setattr("src.delivery_http.requests.patch", patch)
+    fetch.return_value = [{**observation, "hasRichMedia": True}]
+    post.reset_mock()
+    post.side_effect = [response(429, {"parameters": {"retry_after": 12}})]
+    assert main.run(path) == 1
+    patch.assert_called_once()
+    assert post.call_args.kwargs["json"]["message_id"] == 10
+
+    fetch.return_value = []
+    now.return_value = 1011
+    assert main.run(path) == 0
+    post.assert_called_once()
+    now.return_value = 1012
+    post.side_effect = [response(400, {"description": "Bad Request: message is not modified"})]
+    assert main.run(path) == 0
+    assert post.call_count == 2
+    assert all(call.args[0].endswith("/editMessageText") for call in post.call_args_list)
+    patch.assert_called_once()
+    late.assert_awaited_once()
+    with delivery_database(path) as db:
+        assert db.execute("SELECT COUNT(*) FROM photo_edits").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("live_state", ["manually changed", "deleted"])
+def test_photo_edit_respects_discord_manual_changes_and_deletions(cron, monkeypatch, live_state):
+    path, fetch, _, post, _ = cron
+    monkeypatch.delenv("TELEGRAM_BOT_TOKEN")
+    monkeypatch.delenv("TELEGRAM_CHAT_ID")
+    observation = {**sighting(), "hasRichMedia": False}
+    fetch.return_value = [observation]
+    post.side_effect = [confirmed("discord", 20)]
+    assert main.run(path) == 0
+
+    late = AsyncMock(return_value={"S1": {"obs": [{"speciesCode": "sthbul1", "mediaCounts": {"P": 1}}]}})
+    monkeypatch.setattr("src.photo_updates.fetch_checklists_async", late)
+    get = Mock(return_value=(
+        response(404, {}) if live_state == "deleted"
+        else response(200, {"id": "20", "content": "user edit"})
+    ))
+    patch = Mock()
+    monkeypatch.setattr("src.delivery_http.requests.get", get)
+    monkeypatch.setattr("src.delivery_http.requests.patch", patch)
+    fetch.return_value = [{**observation, "hasRichMedia": True}]
+    assert main.run(path) == 0
+    assert main.run(path) == 0
+    get.assert_called_once()
+    patch.assert_not_called()
+    with delivery_database(path) as db:
+        row = db.execute("SELECT retry_at, error FROM photo_edits").fetchone()
+        assert row["retry_at"] is None
+        assert row["error"] == (
+            "HTTP 404" if live_state == "deleted" else "message content changed outside the app"
+        )
+
+
+def test_photo_schema_upgrade_leaves_already_confirmed_messages_untracked(cron, monkeypatch):
+    path, fetch, _, post, _ = cron
+    observation = {**sighting(), "hasRichMedia": False}
+    fetch.return_value = [observation]
+    post.side_effect = [confirmed("telegram", 10), confirmed("discord", 20)]
+    assert main.run(path) == 0
+    with delivery_database(path) as db:
+        original = db.execute("SELECT message_id, payload FROM delivery_chunks ORDER BY 1").fetchall()
+        db.executescript("DROP TABLE photo_slots; DROP TABLE photo_edits; DROP TABLE photo_watch;")
+
+    late = AsyncMock()
+    monkeypatch.setattr("src.photo_updates.fetch_checklists_async", late)
+    post.reset_mock(side_effect=True)
+    fetch.return_value = [{**observation, "hasRichMedia": True}]
+    assert main.run(path) == 0
+    late.assert_not_awaited()
+    post.assert_not_called()
+    with delivery_database(path) as db:
+        assert db.execute("SELECT message_id, payload FROM delivery_chunks ORDER BY 1").fetchall() == original
+        assert db.execute("SELECT COUNT(*) FROM photo_watch").fetchone()[0] == 0
+
+
+def test_photo_lookup_limits_distinct_checklists_and_prioritizes_previous_triggers(tmp_path, monkeypatch):
+    from src.photo_updates import refresh_photos
+
+    path = tmp_path / "alerts.db"
+    rows = [{**sighting(f"S{i}"), "hasRichMedia": False} for i in range(1, 22)]
+    rows.append({**sighting("S21", code="other"), "hasRichMedia": False})
+    assert store_alerts(rows, path, destinations=TARGETS) == rows
+
+    first = [row for row in rows if row["subId"] == "S21"]
+    remaining = [row for row in rows if row["subId"] != "S21"]
+    now = Mock(return_value=100)
+    monkeypatch.setattr("src.fetch_alerts.time", Mock(time=now))
+    assert store_alerts([dict(row, hasRichMedia=True) for row in first], path, destinations=TARGETS) == []
+    now.return_value = 101
+    assert store_alerts([dict(row, hasRichMedia=True) for row in remaining], path, destinations=TARGETS) == []
+
+    late = AsyncMock(return_value={})
+    monkeypatch.setattr("src.photo_updates.fetch_checklists_async", late)
+    with delivery_database(path) as db:
+        assert refresh_photos(db, {}, api_key="ebird-test-secret")
+        attempts = db.execute("SELECT attempts FROM photo_watch WHERE subId = 'S21'").fetchall()
+    called_ids, token = late.call_args.args
+    assert late.await_count == 1 and token == "ebird-test-secret"
+    assert len(called_ids) == len(set(called_ids)) == 20
+    assert called_ids[0] == "S21"
+    assert [row[0] for row in attempts] == [1, 1]

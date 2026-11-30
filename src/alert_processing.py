@@ -112,21 +112,23 @@ def _checklist_duration(checklist):
     return None
 
 
-def _observation_comment(checklist, observation):
+def checklist_observation(checklist, species_code, obs_id):
     records = checklist.get("obs")
     if not isinstance(records, list):
-        return ""
+        return {}
     candidates = [
         item for item in records
-        if isinstance(item, dict) and item.get("speciesCode") == observation["speciesCode"]
+        if isinstance(item, dict) and item.get("speciesCode") == species_code
     ]
-    obs_id = observation["obsId"]
     if obs_id:
-        match = next((item for item in candidates if item.get("obsId") == obs_id), {})
-    else:
-        match = candidates[0] if len(candidates) == 1 else {}
-    comment = match.get("comments")
-    return comment.strip() if isinstance(comment, str) else ""
+        return next((item for item in candidates if item.get("obsId") == obs_id), {})
+    return candidates[0] if len(candidates) == 1 else {}
+
+
+def has_photo(observation):
+    counts = observation.get("mediaCounts")
+    count = counts.get("P") if isinstance(counts, dict) else None
+    return type(count) is int and count > 0
 
 
 async def _fetch_checklist_details(sub_ids, api_key):
@@ -154,8 +156,11 @@ def prepare_alerts(alerts: list[dict], *, checklist_api_key: str | None = None) 
     )
     for alert in species:
         for obs in alert["observations"]:
-            if obs["subId"] in checklists:
-                comment = _observation_comment(checklists[obs["subId"]], obs)
-                if comment:
-                    obs["comment"] = comment
+            match = checklist_observation(
+                checklists.get(obs["subId"], {}), obs["speciesCode"], obs["obsId"]
+            )
+            obs["hasPhoto"] = has_photo(match)
+            comment = match.get("comments")
+            if isinstance(comment, str) and comment.strip():
+                obs["comment"] = comment.strip()
     return {"species": species, "durations": durations}

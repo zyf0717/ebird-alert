@@ -12,6 +12,7 @@ from dotenv import load_dotenv
 from .delivery import configured_destinations, drain
 from .delivery_store import DB_PATH, delivery_database, run_lock
 from .fetch_alerts import fetch_notable_sightings, store_alerts
+from .photo_updates import refresh_photos
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +48,8 @@ def run(db_path=DB_PATH):
 
             with delivery_database(db_path) as db:
                 delivery_ok = drain(db, destinations, api_key=api_key)
-            return 0 if ingest_ok and delivery_ok else 1
+                photos_ok = refresh_photos(db, destinations, api_key=api_key)
+            return 0 if ingest_ok and delivery_ok and photos_ok else 1
     except (OSError, sqlite3.Error) as error:
         logger.error("Unable to run alert delivery: %s", error)
         return 1
