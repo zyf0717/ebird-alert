@@ -43,7 +43,7 @@ def test_discord_escapes_display_text_and_disables_mentions_and_previews():
     payload, = discord_notifier.render_payloads(prepared(obs))
     assert payload == {
         "content": (
-            "\u2800\n🐦 **\\*Bird\\*** (2)\n📍 \\[\\#pond\\] @everyone \\<@123\\>\n"
+            "🐦 **\\*Bird\\*** (2)\n📍 \\[\\#pond\\] @everyone \\<@123\\>\n"
             "Feb 19 · 07:02 · [Alice \\[Birder\\]](https://ebird.org/checklist/S1) · 📷"
         ),
         "allowed_mentions": {"parse": []},
@@ -80,7 +80,7 @@ def test_discord_splits_between_observations_and_compacts_oversized_display_text
     messages = [payload["content"] for payload in payloads]
     assert len(messages) >= 3
     assert all(len(message.encode("utf-16-le")) // 2 <= 2000 for message in messages)
-    assert all(message.startswith("\u2800\n🐦 **鳥📷**") for message in messages)
+    assert all(message.startswith("🐦 **鳥📷**") for message in messages)
     assert "…" in "\n".join(messages)
     assert [
         f"checklist/{obs['subId']})"

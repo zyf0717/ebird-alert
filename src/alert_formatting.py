@@ -8,7 +8,6 @@ from typing import NamedTuple
 from .fetch_duration import CHECKLIST_BASE_URL, CHECKLIST_ID, parse_iso_duration
 
 CAMERA_EMOJI = "📷"
-_DISCORD_MESSAGE_START = "\u2800\n"
 
 _DISCORD_MARKDOWN = re.compile(r"([\\`*_~|\[\]()<>#!])")
 _TELEGRAM_MARKDOWN = re.compile(r"[\\`*_\[\]]")
@@ -184,8 +183,7 @@ def _species_blocks(alert, durations, mode, media_emoji, limit):
 
 
 def render_chunks(species, durations, mode, *, media_emoji=CAMERA_EMOJI):
-    spacer = _DISCORD_MESSAGE_START if mode == "Discord" else ""
-    limit = 2000 - _length(spacer) if mode == "Discord" else 4096
+    limit = 2000 if mode == "Discord" else 4096
     chunks = []
     blocks = []
     size = 0
@@ -193,11 +191,11 @@ def render_chunks(species, durations, mode, *, media_emoji=CAMERA_EMOJI):
         for block in _species_blocks(alert, durations, mode, media_emoji, limit):
             block_size = _lines_size(block)
             if blocks and size + 2 + block_size > limit:
-                chunks.append(spacer + "\n\n".join(blocks))
+                chunks.append("\n\n".join(blocks))
                 blocks = []
                 size = 0
             size += block_size + (2 if blocks else 0)
             blocks.append("\n".join(line.text for line in block))
     if blocks:
-        chunks.append(spacer + "\n\n".join(blocks))
+        chunks.append("\n\n".join(blocks))
     return chunks
